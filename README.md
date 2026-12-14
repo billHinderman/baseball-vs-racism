@@ -2,8 +2,12 @@
 
 A tiny three.js game. The concept of racism sits on a museum plinth at home plate. Hold to wind up, release to throw.
 
-- Each hit cracks and dents a letter. A third hit, or two max-power "heaters", shatters it.
+- The catcher calls a pitch each throw: fastball, changeup, curveball, slider or sinker. Each breaks its own way but still lands on your aim point at full power. Shake off a call with the button, right-click or `S`.
+- Each hit cracks and dents a letter. A third hit, or two max-power throws, shatters it.
 - Knock down all six letters to demolish it. Then it puts itself back together. Keep throwing.
+- Every few calls the catcher offers the "racist pitch", promising 3× damage. Shake it off to score RESTRAINT. Throw it and it feeds the word instead: the word heals, grows and gets tougher, the crowd goes silent, the ball comes back and cracks your screen, and the game pauses on a short reflection.
+- Knock out C-I-S and the word reads RAM, so you throw balls of RAM sticks. Knock out C-I-S-M and it reads RA: the sun god rises, in sunglasses, and it turns to day.
+- Balls are never removed. They pile up where they land.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.
 
 ## Run locally

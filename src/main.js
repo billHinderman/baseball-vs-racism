@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js';
 import { Font } from 'three/examples/jsm/loaders/FontLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import fontJson from './font.json';
 import { Sfx } from './sfx.js';
 
@@ -21,10 +22,31 @@ const HOVER = 0.24;
 const G = 18; // gravity, a bit heavier than real so lobs visibly drop
 const BALL_R = 0.2;
 const SPEED_MAX = 34;
-const MAX_HP = 3;
+const BASE_HP = 3;
 const HEATER = 0.96; // release power at or above this does double damage
 const WALL_R = 12.3;
 const STAND_SPAN = 1.31; // radians either side of straight-back
+
+// The catcher calls one of these each throw. Break is how far (world units) the pitch moves off
+// a straight line by the time a full-power throw arrives: x = right (arm side), y = up.
+// n shapes how late the break comes (2 = later and sharper).
+const PITCHES = {
+  fastball: { name: 'Fastball', fingers: 1, speed: 34, bx: 0, by: 0, nx: 1, ny: 1 },
+  changeup: { name: 'Changeup', fingers: 4, speed: 23, bx: 0.6, by: -0.8, nx: 1, ny: 1 },
+  curveball: { name: 'Curveball', fingers: 2, speed: 26, bx: -0.35, by: -2.4, nx: 1, ny: 1 },
+  slider: { name: 'Slider', fingers: 3, speed: 30, bx: -1.4, by: -0.4, nx: 2, ny: 1 },
+  sinker: { name: 'Sinker', fingers: 5, speed: 32, bx: 0.9, by: -1.2, nx: 1, ny: 1 },
+  // The tempting one. Its "3x damage" promise is a lie: it feeds the word instead.
+  racist: { name: 'Racist pitch', tempt: true },
+};
+const NORMAL_PITCHES = ['fastball', 'changeup', 'curveball', 'slider', 'sinker'];
+
+const state = {
+  t: 0, phase: 'play', phaseT: 0, charging: false, chargeT: 0, power: 0, heldAppear: 1, shake: 0,
+  call: 'fastball', callsSinceOffer: 0, busy: false, frozen: false, frozenAt: 0, tempt: null,
+  maxHp: BASE_HP, wordScale: 1, wordScaleGoal: 1, hush: 0,
+};
+const stats = { throws: 0, hits: 0, demolished: 0, restraint: 0 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -93,8 +115,11 @@ const softDot = canvasTex(128, 128, (ctx, w) => {
 // ---------------------------------------------------------------------------
 // Sky + stars
 // ---------------------------------------------------------------------------
+let skyMesh, stars;
+const NIGHT = { top: new THREE.Color(0x060a20), mid: new THREE.Color(0x2a2a5c), glow: new THREE.Color(0xe7834e), fog: new THREE.Color(0x4a3550) };
+const DAY = { top: new THREE.Color(0x1f63d6), mid: new THREE.Color(0x6fb2ff), glow: new THREE.Color(0xffe7a3), fog: new THREE.Color(0xb9d3ea) };
 {
-  const sky = new THREE.Mesh(
+  const sky = (skyMesh = new THREE.Mesh(
     new THREE.SphereGeometry(220, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -104,7 +129,7 @@ const softDot = canvasTex(128, 128, (ctx, w) => {
         top: { value: new THREE.Color(0x060a20) },
         mid: { value: new THREE.Color(0x2a2a5c) },
         glow: { value: new THREE.Color(0xe7834e) },
-        fogc: { value: FOG },
+        fogc: { value: scene.fog.color },
       },
       vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
@@ -119,7 +144,7 @@ const softDot = canvasTex(128, 128, (ctx, w) => {
           #include <colorspace_fragment>
         }`,
     })
-  );
+  ));
   scene.add(sky);
 
   const n = 400;
@@ -132,13 +157,14 @@ const softDot = canvasTex(128, 128, (ctx, w) => {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, color: 0xffffff, transparent: true, opacity: 0.7, fog: false, depthWrite: false })));
+  scene.add((stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, color: 0xffffff, transparent: true, opacity: 0.7, fog: false, depthWrite: false }))));
 }
 
 // ---------------------------------------------------------------------------
 // Lights
 // ---------------------------------------------------------------------------
-scene.add(new THREE.HemisphereLight(0x9db4ff, 0x2f4a24, 0.7));
+const hemi = new THREE.HemisphereLight(0x9db4ff, 0x2f4a24, 0.7);
+scene.add(hemi);
 const key = new THREE.DirectionalLight(0xfff1dc, 2.6);
 key.position.set(7, 16, WORD_Z + 16);
 key.target.position.set(0, 1, WORD_Z);
@@ -316,10 +342,12 @@ const crowd = { level: 0, hold: 0 };
   crowd.update = (t, dt) => {
     if (crowd.hold > 0) crowd.hold -= dt;
     else crowd.level *= Math.exp(-1.6 * dt);
+    if (state.hush > 0) crowd.level = 0;
     const L = crowd.level;
+    const idle = state.hush > 0 ? 0 : 0.015;
     for (let i = 0; i < seats.length; i++) {
       const s = seats[i];
-      const jump = Math.max(0, Math.sin(t * s.freq + s.phase)) * 0.32 * L * s.amp + Math.sin(t * 1.3 + s.phase) * 0.015;
+      const jump = Math.max(0, Math.sin(t * s.freq + s.phase)) * 0.32 * L * s.amp + Math.sin(t * 1.3 + s.phase) * idle;
       dummy.position.set(s.x, s.y + 0.29 + jump, s.z);
       dummy.rotation.set(0, s.rot, 0);
       dummy.updateMatrix();
@@ -332,6 +360,7 @@ const crowd = { level: 0, hold: 0 };
     heads.instanceMatrix.needsUpdate = true;
   };
   crowd.excite = (level, hold) => {
+    if (state.hush > 0) return;
     crowd.level = Math.max(crowd.level, level);
     crowd.hold = Math.max(crowd.hold, hold);
   };
@@ -343,6 +372,7 @@ const crowd = { level: 0, hold: 0 };
 const font = new Font(fontJson);
 const LETTER_COLOR = new THREE.Color(0x8c8156);
 const CHARRED = new THREE.Color(0x2e241c);
+const SICK = new THREE.Color(0x3b4020);
 const crackMat = new THREE.MeshBasicMaterial({ color: 0x17110c, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const chunkGeo = new THREE.IcosahedronGeometry(1, 0);
 
@@ -426,7 +456,7 @@ let wordWidth = 0;
 
 function resetLetter(L) {
   L.alive = true;
-  L.hp = MAX_HP;
+  L.hp = state.maxHp;
   L.tiltX = 0;
   L.tiltZ = 0;
   L.squash = 1;
@@ -442,15 +472,16 @@ function resetLetter(L) {
     }
   }
   L.cracks = [];
+  L.base = (L.base || new THREE.Color()).copy(LETTER_COLOR);
   L.mat.color.copy(LETTER_COLOR);
   L.chunkMat.color.copy(LETTER_COLOR);
   L.mesh.visible = true;
 }
 
 function tintLetter(L) {
-  const k = 1 - Math.max(L.hp, 0) / MAX_HP;
-  L.mat.color.copy(LETTER_COLOR).lerp(CHARRED, k * 0.6);
-  L.chunkMat.color.copy(L.mat.color);
+  const k = 1 - Math.max(L.hp, 0) / state.maxHp;
+  L.base.copy(LETTER_COLOR).lerp(CHARRED, k * 0.6);
+  L.chunkMat.color.copy(L.base);
 }
 
 // Plinth with a museum plaque.
@@ -528,16 +559,64 @@ const seamGeo = (() => {
   }
   return new THREE.TubeGeometry(new Seam(), 160, BALL_R * 0.045, 5, true);
 })();
-function makeBall() {
+// A ball made of RAM sticks: 18 little circuit boards tiled around a sphere, chips facing out.
+const ramMats = [
+  new THREE.MeshStandardMaterial({ color: 0x1d6b3a, roughness: 0.6 }),
+  new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.4 }),
+  new THREE.MeshStandardMaterial({ color: 0xd8a93a, roughness: 0.3, metalness: 0.85 }),
+];
+const ramGeos = (() => {
+  const parts = [[], [], []];
+  const pcb = new THREE.BoxGeometry(0.3, 0.085, 0.01);
+  const chip = new THREE.BoxGeometry(0.05, 0.044, 0.008);
+  const pins = new THREE.BoxGeometry(0.27, 0.014, 0.012);
+  const N = 18;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const spin = new THREE.Quaternion();
+  for (let i = 0; i < N; i++) {
+    const y = 1 - ((i + 0.5) / N) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const a = i * 2.39996;
+    const dir = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+    q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir).multiply(spin.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * Math.PI * 2));
+    m.compose(dir.clone().multiplyScalar(0.165), q, new THREE.Vector3(1, 1, 1));
+    parts[0].push(pcb.clone().applyMatrix4(m));
+    for (let j = 0; j < 4; j++) parts[1].push(chip.clone().translate(-0.105 + j * 0.07, 0.008, 0.009).applyMatrix4(m));
+    parts[2].push(pins.clone().translate(0, -0.036, 0).applyMatrix4(m));
+  }
+  return parts.map((p) => mergeGeometries(p));
+})();
+function makeRam() {
   const g = new THREE.Group();
-  const s = new THREE.Mesh(ballGeo, ballMat);
-  s.castShadow = true;
-  g.add(s, new THREE.Mesh(seamGeo, seamMat));
+  ramGeos.forEach((geo, i) => {
+    const mesh = new THREE.Mesh(geo, ramMats[i]);
+    mesh.castShadow = i === 0;
+    g.add(mesh);
+  });
   return g;
 }
 
-const held = makeBall();
-held.children[0].castShadow = false;
+const murkMat = new THREE.MeshStandardMaterial({ color: 0x4a4430, roughness: 0.95, emissive: 0x16060e });
+const murkSeam = new THREE.MeshStandardMaterial({ color: 0x220808, roughness: 0.9 });
+function makeBall(murky = false) {
+  const g = new THREE.Group();
+  const s = new THREE.Mesh(ballGeo, murky ? murkMat : ballMat);
+  s.castShadow = true;
+  g.add(s, new THREE.Mesh(seamGeo, murky ? murkSeam : seamMat));
+  return g;
+}
+
+const held = new THREE.Group();
+const heldLooks = { normal: makeBall(), murky: makeBall(true), ram: makeRam() };
+for (const k in heldLooks) {
+  heldLooks[k].traverse((o) => (o.castShadow = false));
+  held.add(heldLooks[k]);
+}
+function setHeldLook() {
+  const look = state.call === 'racist' ? 'murky' : state.ram ? 'ram' : 'normal';
+  for (const k in heldLooks) heldLooks[k].visible = k === look;
+}
 camera.add(held);
 held.scale.setScalar(0.55);
 const HELD_REST = new THREE.Vector3(0.5, -0.42, -1.6);
@@ -551,21 +630,24 @@ const puffs = [];
 // HUD
 // ---------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
-const stats = { throws: 0, hits: 0, demolished: 0 };
 function updateHud() {
   $('s-throws').textContent = stats.throws;
   $('s-hits').textContent = stats.hits;
   $('s-demo').textContent = stats.demolished;
+  $('s-restraint').textContent = stats.restraint;
 }
-function pop(text, worldPos, cls = '') {
-  const v = tmpV.copy(worldPos).project(camera);
+function popAt(text, x, y, cls = '') {
   const el = document.createElement('div');
   el.className = 'pop ' + cls;
   el.textContent = text;
-  el.style.left = ((v.x + 1) / 2) * window.innerWidth + 'px';
-  el.style.top = ((1 - v.y) / 2) * window.innerHeight + 'px';
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
   $('pops').appendChild(el);
   setTimeout(() => el.remove(), 1200);
+}
+function pop(text, worldPos, cls = '') {
+  const v = tmpV.copy(worldPos).project(camera);
+  popAt(text, ((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight, cls);
 }
 function banner(big, small, ms = 2600) {
   const b = $('banner');
@@ -586,7 +668,6 @@ $('mute').addEventListener('click', (e) => {
 // ---------------------------------------------------------------------------
 // Game state + input
 // ---------------------------------------------------------------------------
-const state = { t: 0, phase: 'play', phaseT: 0, charging: false, chargeT: 0, power: 0, heldAppear: 1, shake: 0 };
 const aimNdc = new THREE.Vector2(0, 0.1);
 const raycaster = new THREE.Raycaster();
 const aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
@@ -613,9 +694,11 @@ function setAim(e) {
   aimNdc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 && e.pointerType === 'mouse') return;
   e.preventDefault();
   sfx.ensure();
+  if (state.frozen || state.busy) return;
+  if (e.pointerType === 'mouse' && e.button === 2) return shakeOff();
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
   setAim(e);
   if (state.heldAppear < 0.6) return;
   state.charging = true;
@@ -632,35 +715,106 @@ const release = () => {
 window.addEventListener('pointerup', release);
 window.addEventListener('pointercancel', release);
 window.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('keydown', (e) => {
+  if (state.frozen && (e.key === 'Enter' || e.key === ' ')) return resume();
+  if (e.key === 's' || e.key === 'S') {
+    sfx.ensure();
+    shakeOff();
+  }
+});
+$('shake').addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+});
+$('shake').addEventListener('click', (e) => {
+  e.stopPropagation();
+  shakeOff();
+});
+$('reflect').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  resume();
+});
+
+// ---------------------------------------------------------------------------
+// The catcher's call
+// ---------------------------------------------------------------------------
+const signEl = $('sign');
+function renderSign() {
+  const p = PITCHES[state.call];
+  $('pitch-name').textContent = p.name;
+  $('fingers').innerHTML = p.tempt ? '' : '<i></i>'.repeat(p.fingers);
+  signEl.classList.toggle('tempt', !!p.tempt);
+  signEl.classList.remove('flip');
+  void signEl.offsetWidth;
+  signEl.classList.add('flip');
+  setHeldLook();
+}
+// Every few calls the catcher offers the tempting pitch.
+function newCall(allowTempt = true) {
+  const canTempt = allowTempt && stats.throws >= 2 && state.callsSinceOffer >= 3;
+  if (canTempt && (Math.random() < 0.35 || state.callsSinceOffer >= 7)) {
+    state.call = 'racist';
+    state.callsSinceOffer = 0;
+    sfx.tempt();
+  } else {
+    let next;
+    do next = pick(NORMAL_PITCHES);
+    while (next === state.call);
+    state.call = next;
+    state.callsSinceOffer++;
+  }
+  renderSign();
+}
+function shakeOff() {
+  if (state.charging || state.busy || state.frozen) return;
+  if (state.call === 'racist') {
+    stats.restraint++;
+    updateHud();
+    const r = signEl.getBoundingClientRect();
+    popAt('RESTRAINT +1', r.left + r.width / 2, r.top - 18, 'good');
+    sfx.restraint();
+    sfx.cheer(0.35, 1.4);
+    crowd.excite(0.45, 0.5);
+    newCall(false);
+  } else {
+    newCall(true);
+  }
+}
 
 function throwBall(power, target) {
   held.updateMatrixWorld(true);
   const origin = held.getWorldPosition(new THREE.Vector3());
+  stats.throws++;
+  updateHud();
+  state.heldAppear = 0;
+  state.power = 0;
+  if (state.call === 'racist') return throwTempt(origin, power);
+
+  const P = PITCHES[state.call];
   const tgt = target ? target.clone() : aimPoint(aimNdc, new THREE.Vector3());
-  // Velocity that lands exactly on the aim point at full power; weaker throws fall short.
+  // Solve for the launch velocity that lands exactly on the aim point at full power, with
+  // gravity and the pitch's break included. Weaker throws are slower, so they drop and break more.
   const d = tgt.sub(origin);
-  const T = d.length() / SPEED_MAX;
-  const vel = d.multiplyScalar(1 / T);
+  const T = d.length() / P.speed;
+  const fwd = new THREE.Vector3(d.x, 0, d.z).normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, UP).normalize();
+  const kx = (P.bx * (P.nx + 1) * (P.nx + 2)) / (T * T);
+  const ky = (P.by * (P.ny + 1) * (P.ny + 2)) / (T * T);
+  const vel = d.addScaledVector(right, -P.bx).addScaledVector(UP, -P.by).multiplyScalar(1 / T);
   vel.y += 0.5 * G * T;
   vel.multiplyScalar(0.36 + 0.64 * power);
 
-  const mesh = makeBall();
+  const mesh = state.ram ? makeRam() : makeBall();
+  mesh.quaternion.random();
   mesh.position.copy(origin);
   scene.add(mesh);
-  const spinAxis = new THREE.Vector3().crossVectors(vel, UP).normalize();
-  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: 45, spent: 0, age: 0 });
-  if (balls.length > 14) removeBall(balls[0]);
+  // spin that matches the pitch: backspin, topspin, or sideways
+  const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
+  const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
+  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk: { T, right, kx, ky, nx: P.nx, ny: P.ny }, pitch: state.call, rest: false, ram: state.ram });
 
-  stats.throws++;
-  updateHud();
-  sfx.whoosh(power);
-  state.heldAppear = 0;
-  state.power = 0;
-}
-
-function removeBall(b) {
-  scene.remove(b.mesh);
-  balls.splice(balls.indexOf(b), 1);
+  sfx.whoosh(power * (P.speed / SPEED_MAX));
+  newCall(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -756,7 +910,7 @@ function hitLetter(L, ball, lp) {
     spawnChips(L, contact, n, ball.heater ? 12 : 8);
     sfx.cheer(0.45, 1.6);
     crowd.excite(0.5, 0.6);
-    pop(ball.heater ? 'HEATER!' : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
+    pop(ball.ram ? pick(['+16 GB!', 'DDR5!', 'MORE RAM!']) : ball.heater ? (ball.pitch === 'fastball' ? 'HEATER!' : 'MAX POWER!') : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
   } else {
     shatterLetter(L, contact, ballVel);
   }
@@ -825,6 +979,14 @@ function spawnChips(L, at, n, count) {
   }
 }
 
+// Short-lived soft dots that trace a ball's path so the break is easy to see.
+function trail(at, color, size, opacity = 0.4, max = 0.32) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDot, color, transparent: true, opacity, depthWrite: false }));
+  sp.position.copy(at);
+  sp.scale.setScalar(size);
+  scene.add(sp);
+  puffs.push({ sp, vel: new THREE.Vector3(), life: 0, max, grow: -size * 0.7, base: size, op: opacity });
+}
 function spawnDust(at, count, size, color = 0xc9b48f) {
   for (let i = 0; i < count; i++) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDot, color, transparent: true, opacity: 0.5, depthWrite: false }));
@@ -842,7 +1004,7 @@ function shatterLetter(L, contact, ballVel) {
   const wq = L.mesh.getWorldQuaternion(new THREE.Quaternion());
   for (const smp of L.samples) {
     const m = new THREE.Mesh(chunkGeo, L.chunkMat);
-    m.scale.copy(smp.scale);
+    m.scale.copy(smp.scale).multiplyScalar(state.wordScale);
     m.quaternion.copy(wq).multiply(smp.q);
     m.position.copy(smp.p).applyMatrix4(L.mesh.matrixWorld);
     m.castShadow = true;
@@ -862,6 +1024,7 @@ function shatterLetter(L, contact, ballVel) {
   crowd.excite(1, 1.5);
   state.shake = Math.max(state.shake, 0.14);
   pop('SHATTERED!', contact, 'big');
+  checkWord();
   if (letters.every((l) => !l.alive)) demolish();
 }
 
@@ -902,8 +1065,303 @@ function finishRebuild() {
     L.wobble = 0.3;
   }
   state.phase = 'play';
+  checkWord();
   pop("IT'S BACK.", new THREE.Vector3(0, PED_H + HOVER + 2.6, WORD_Z), 'big');
   banner('It keeps coming back.', 'Keep throwing.', 2800);
+}
+
+// ---------------------------------------------------------------------------
+// The tempting pitch: it never does damage. It flies into the word and feeds it, comes back at
+// you, cracks the screen, and the game stops on a short reflection.
+// ---------------------------------------------------------------------------
+const REFLECT_HEAD = ['It came right back at you.', 'That only made it bigger.', 'It fed on that one.'];
+const REFLECT_BODY = [
+  'Throwing racism at racism only makes more of it.',
+  "You can't knock it down by becoming it.",
+  'The promise was a lie. Next time, shake it off.',
+];
+const bez = (a, c, b, k, out) =>
+  out.set(
+    (1 - k) * (1 - k) * a.x + 2 * (1 - k) * k * c.x + k * k * b.x,
+    (1 - k) * (1 - k) * a.y + 2 * (1 - k) * k * c.y + k * k * b.y,
+    (1 - k) * (1 - k) * a.z + 2 * (1 - k) * k * c.z + k * k * b.z
+  );
+
+function throwTempt(origin) {
+  state.busy = true;
+  state.heldAppear = -10; // no ball in hand until the reflection is dismissed
+  const mesh = makeBall(true);
+  mesh.position.copy(origin);
+  scene.add(mesh);
+  wordGroup.updateMatrixWorld(true);
+  const core = wordGroup.localToWorld(new THREE.Vector3(0, 0.85, 0));
+  const ctrl = origin.clone().lerp(core, 0.5).add(new THREE.Vector3(rand(-3, 3), 3, 0));
+  state.tempt = { mesh, stage: 'out', t: 0, from: origin.clone(), ctrl, to: core };
+  sfx.whoosh(0.8);
+  sfx.temptThrow();
+}
+
+function updateTempt(dt) {
+  const T = state.tempt;
+  if (!T) return;
+  T.t += dt;
+  const m = T.mesh;
+  if (T.stage === 'out') {
+    const k = Math.min(T.t / 0.65, 1);
+    bez(T.from, T.ctrl, T.to, k * k, m.position);
+    m.rotateY(dt * 30);
+    trail(m.position, 0x2a1d14, 0.35, 0.55, 0.6);
+    if (k >= 1) {
+      m.visible = false;
+      feedRacism(T.to);
+      Object.assign(T, { stage: 'inside', t: 0 });
+    }
+  } else if (T.stage === 'inside') {
+    if (T.t > 0.55) {
+      // it comes back out, bigger, and heads straight for you
+      camera.updateMatrixWorld(true);
+      const face = camera.localToWorld(new THREE.Vector3(0, 0, -0.45));
+      const mid = T.to.clone().lerp(face, 0.5).add(new THREE.Vector3(rand(-1, 1) > 0 ? 4 : -4, 2.2, 0));
+      Object.assign(T, { stage: 'back', t: 0, from: T.to.clone(), ctrl: mid, to: face });
+      m.visible = true;
+      m.scale.setScalar(1.6);
+      sfx.whoosh(1);
+    }
+  } else if (T.stage === 'back') {
+    const k = Math.min(T.t / 0.75, 1);
+    bez(T.from, T.ctrl, T.to, k * k * k, m.position);
+    m.scale.setScalar(1.6 + k * 0.8);
+    m.rotateX(dt * 25);
+    trail(m.position, 0x2a1d14, 0.5, 0.55, 0.6);
+    if (k >= 1) {
+      scene.remove(m);
+      state.tempt = null;
+      crackScreen();
+    }
+  }
+}
+
+function feedRacism(at) {
+  // everything heals, anything knocked down snaps back, and it gets bigger and tougher
+  state.maxHp = Math.min(state.maxHp + 1, 7);
+  state.wordScaleGoal = Math.min(state.wordScaleGoal * 1.13, 1.55);
+  for (const L of letters) {
+    for (const d of L.chunks) {
+      scene.remove(d.mesh);
+      const i = debris.indexOf(d);
+      if (i >= 0) debris.splice(i, 1);
+    }
+    resetLetter(L);
+    L.feed = 1.6;
+    L.wobble = 0.15;
+  }
+  state.phase = 'play';
+  checkWord();
+  state.feedPulse = 0.9;
+  state.hush = 9;
+  crowd.level = 0;
+  crowd.hold = 0;
+  sfx.silenceCrowd(9);
+  sfx.feed();
+  spawnDust(at, 14, 2, 0x2a2018);
+  state.shake = Math.max(state.shake, 0.12);
+  resize(false);
+  pop('IT GREW.', at.clone().add(new THREE.Vector3(0, 2.2 * state.wordScaleGoal, 0)), 'dark');
+}
+
+function crackScreen() {
+  sfx.glass();
+  state.shake = 0.3;
+  const c = $('crack');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = window.innerWidth,
+    H = window.innerHeight;
+  c.width = W * dpr;
+  c.height = H * dpr;
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const cx = W * rand(0.4, 0.6),
+    cy = H * rand(0.42, 0.58);
+  const maxR = Math.hypot(W, H);
+  const radii = [16, 46, 95, 170, 280, 430, 640, 950, 1400].filter((r) => r < maxR * 1.1);
+  const rays = 15;
+  const pts = [];
+  for (let i = 0; i < rays; i++) {
+    const a = (i / rays) * Math.PI * 2 + rand(-0.14, 0.14);
+    pts.push(radii.map((r) => [cx + Math.cos(a + rand(-0.06, 0.06)) * r * rand(0.85, 1.15), cy + Math.sin(a + rand(-0.06, 0.06)) * r * rand(0.85, 1.15)]));
+  }
+  const stroke = (path) => {
+    for (const [w, col] of [
+      [3.2, 'rgba(0,0,0,0.35)'],
+      [1.2, 'rgba(255,255,255,0.85)'],
+    ]) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      path.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+  };
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+  ctx.fill();
+  pts.forEach((ray) => stroke([[cx, cy], ...ray.slice(0, Math.floor(rand(4, ray.length + 1)))]));
+  // the spider-web rings between neighbouring rays
+  for (let r = 1; r < Math.min(6, radii.length); r++) {
+    for (let i = 0; i < rays; i++) {
+      if (Math.random() < 0.3) continue;
+      const a = pts[i][r],
+        b = pts[(i + 1) % rays][r];
+      stroke([a, [(a[0] + b[0]) / 2 + rand(-8, 8), (a[1] + b[1]) / 2 + rand(-8, 8)], b]);
+    }
+  }
+  c.classList.add('show');
+  setTimeout(freeze, 380);
+}
+
+function freeze() {
+  state.frozen = true;
+  state.frozenAt = performance.now();
+  state.charging = false;
+  document.body.classList.remove('charging');
+  key.intensity = 1.1;
+  $('reflect-head').textContent = pick(REFLECT_HEAD);
+  $('reflect-body').textContent = pick(REFLECT_BODY);
+  $('reflect').classList.add('show');
+  document.body.classList.add('frozen');
+}
+
+function resume() {
+  if (!state.frozen || performance.now() - state.frozenAt < 900) return;
+  state.frozen = false;
+  state.busy = false;
+  $('reflect').classList.remove('show');
+  $('crack').classList.remove('show');
+  document.body.classList.remove('frozen');
+  state.heldAppear = 0;
+  newCall(false);
+}
+
+// ---------------------------------------------------------------------------
+// Easter eggs: knock out the right letters and the word changes.
+//   RA  -> the sun god rises, in sunglasses, and it turns to day
+//   RAM -> your throws become balls of RAM sticks
+// ---------------------------------------------------------------------------
+const sun = new THREE.Group();
+const sunRays = new THREE.Group();
+{
+  const R = 6;
+  const flat = (color, extra = {}) => new THREE.MeshBasicMaterial({ color, fog: false, ...extra });
+  sun.add(new THREE.Mesh(new THREE.SphereGeometry(R, 40, 24), flat(0xffd23a)));
+  const rayMat = flat(0xffad1f, { side: THREE.DoubleSide });
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const sh = new THREE.Shape();
+    sh.moveTo(-1, 0);
+    sh.lineTo(1, 0);
+    sh.lineTo(0, i % 2 ? 3 : 4.6);
+    sh.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), rayMat);
+    m.rotation.z = a - Math.PI / 2;
+    m.position.set(Math.cos(a) * (R + 0.2), Math.sin(a) * (R + 0.2), -0.6);
+    sunRays.add(m);
+  }
+  sun.add(sunRays);
+  const black = flat(0x0c0c12);
+  const lens = new THREE.Shape();
+  lens.moveTo(-1.75, 0.8);
+  lens.lineTo(1.75, 0.8);
+  lens.bezierCurveTo(1.75, -0.6, 1.05, -1.35, 0, -1.35);
+  lens.bezierCurveTo(-1.05, -1.35, -1.75, -0.6, -1.75, 0.8);
+  const lensGeo = new THREE.ShapeGeometry(lens, 16);
+  const glint = new THREE.Shape();
+  glint.moveTo(-0.9, 0.5);
+  glint.lineTo(-0.45, 0.5);
+  glint.lineTo(-1.05, -0.5);
+  glint.lineTo(-1.35, -0.5);
+  glint.closePath();
+  const glintMat = flat(0xffffff, { transparent: true, opacity: 0.55 });
+  for (const sx of [-1, 1]) {
+    const l = new THREE.Mesh(lensGeo, black);
+    l.position.set(sx * 1.95, 0.9, R + 0.05);
+    sun.add(l);
+    const gl = new THREE.Mesh(new THREE.ShapeGeometry(glint), glintMat);
+    gl.position.set(sx * 1.95, 0.9, R + 0.07);
+    sun.add(gl);
+  }
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.42, 0.05), black);
+  bar.position.set(0, 1.72, R + 0.05);
+  sun.add(bar);
+  const arc = Math.PI * 0.75;
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.24, 8, 32, arc), black);
+  smile.rotation.z = -Math.PI / 2 - arc / 2;
+  smile.position.set(0, 0.2, R + 0.02);
+  sun.add(smile);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDot, color: 0xffe28a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  glow.scale.set(48, 48, 1);
+  glow.position.z = -2;
+  sun.add(glow);
+  sun.position.set(0, -30, WORD_Z - 75);
+  sun.visible = false;
+  scene.add(sun);
+}
+state.sunT = 0;
+state.sunUp = false;
+state.ram = false;
+
+const easeOutBack = (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2);
+
+function checkWord() {
+  const w = letters
+    .filter((l) => l.alive)
+    .map((l) => l.ch)
+    .join('');
+  const ra = w === 'RA';
+  if (ra && !state.sunUp) {
+    state.sunUp = true;
+    state.sunT = 0;
+    state.shake = Math.max(state.shake, 0.22);
+    sfx.sunrise();
+    sfx.cheer(1.4, 3);
+    crowd.excite(1.4, 2.5);
+    const f = $('flash');
+    f.classList.remove('go');
+    void f.offsetWidth;
+    f.classList.add('go');
+    banner('RA!', 'The sun god rises.', 2800);
+  } else if (!ra && state.sunUp) {
+    state.sunUp = false;
+  }
+  const ram = w === 'RAM';
+  if (ram !== state.ram) {
+    state.ram = ram;
+    if (ram) {
+      sfx.ramOn();
+      banner('RAM', 'Now throwing: memory.', 2400);
+    }
+    setHeldLook();
+  }
+}
+
+function updateSun(dt) {
+  if (state.sunUp) state.sunT = Math.min(1, state.sunT + dt / 0.85);
+  else state.sunT = Math.max(0, state.sunT - dt / 1.8);
+  const k = state.sunUp ? easeOutBack(state.sunT) : easeInOut(state.sunT);
+  const day = clamp(k, 0, 1);
+  sun.visible = state.sunT > 0;
+  if (sun.visible) {
+    sun.position.y = -30 + k * 58;
+    sun.lookAt(camera.position);
+    sunRays.rotation.z += dt * 0.5;
+  }
+  const u = skyMesh.material.uniforms;
+  for (const n of ['top', 'mid', 'glow']) u[n].value.copy(NIGHT[n]).lerp(DAY[n], day);
+  scene.fog.color.copy(NIGHT.fog).lerp(DAY.fog, day);
+  stars.material.opacity = 0.7 * (1 - day);
+  key.intensity = 2.6 + day * 1.1;
+  hemi.intensity = 0.7 + day * 0.8;
 }
 
 // ---------------------------------------------------------------------------
@@ -915,11 +1373,17 @@ const restTarget = new THREE.Vector3();
 
 function update(dt) {
   dt = Math.min(dt, 1 / 30);
+  if (state.frozen) return;
   state.t += dt;
   const t = state.t;
 
   // the word: smug idle sway, recoil springs, damage pose
   wordGroup.rotation.y = Math.sin(t * 0.45) * 0.035;
+  state.wordScale += (state.wordScaleGoal - state.wordScale) * (1 - Math.exp(-4 * dt));
+  const pulse = state.feedPulse > 0 ? Math.sin(state.feedPulse * 14) * 0.04 * state.feedPulse : 0;
+  state.feedPulse = Math.max(0, (state.feedPulse || 0) - dt);
+  wordGroup.scale.setScalar(state.wordScale * (1 + pulse));
+  state.hush = Math.max(0, state.hush - dt);
   letters.forEach((L, i) => {
     if (!L.alive) return;
     L.recoilV += (-60 * L.recoil - 7 * L.recoilV) * dt;
@@ -930,7 +1394,9 @@ function update(dt) {
     m.position.set(L.rest.x, L.rest.y + Math.sin(t * 1.7 + i * 0.8) * 0.05, L.rest.z + L.recoil);
     m.rotation.set(L.tiltX + Math.sin(t * 21) * L.wobble * 0.4, Math.sin(t * 17) * L.wobble, L.tiltZ);
     m.scale.set(1 / Math.sqrt(L.squash), L.squash, 1);
-    L.mat.emissive.setRGB(L.flash * 0.9, L.flash * 0.45, L.flash * 0.2);
+    L.feed = Math.max(0, (L.feed || 0) - dt * 0.5);
+    L.mat.color.copy(L.base).lerp(SICK, Math.min(L.feed, 1) * 0.75);
+    L.mat.emissive.setRGB(L.flash * 0.9 + L.feed * 0.05, L.flash * 0.45 + L.feed * 0.05, L.flash * 0.2);
   });
   scene.updateMatrixWorld();
 
@@ -954,9 +1420,19 @@ function update(dt) {
   const h = dt / SUB;
   for (let i = balls.length - 1; i >= 0; i--) {
     const b = balls[i];
+    if (b.rest) continue; // balls are never removed; once still they just stop simulating
     b.age += dt;
     for (let s = 0; s < SUB; s++) {
       b.vel.y -= G * h;
+      if (b.live) {
+        // the pitch's break, growing through the flight
+        b.t += h;
+        const br = b.brk;
+        const ax = br.kx * Math.pow(Math.min(b.t / br.T, 1.8), br.nx);
+        const ay = br.ky * Math.pow(Math.min(b.t / br.T, 1.8), br.ny);
+        b.vel.addScaledVector(br.right, ax * h);
+        b.vel.y += ay * h;
+      }
       b.pos.addScaledVector(b.vel, h);
       if (b.live && checkLetters(b)) continue;
       if (collideBox(b.pos, b.vel, BALL_R, pedBox, 0.4, 0.85)) {
@@ -1002,14 +1478,19 @@ function update(dt) {
       b.spin = sp / BALL_R;
     }
     b.mesh.rotateOnWorldAxis(b.spinAxis, b.spin * dt);
-    if (!b.live) b.spent += dt;
-    const far = Math.hypot(b.pos.x, b.pos.z - WORD_Z) > 70 || b.pos.y < -5;
-    if (b.spent > 4 || far || b.age > 12) {
-      const k = b.spent > 4 ? 1 - (b.spent - 4) / 0.4 : 0;
-      if (k <= 0) removeBall(b);
-      else b.mesh.scale.setScalar(k);
+    if (b.live && b.age > 0.03) trail(b.pos, 0xffffff, 0.12);
+    // at rest on the ground or the plinth: stop simulating, but keep the ball forever
+    if (!b.live && sp < 0.06 && Math.abs(b.vel.y) < 0.05 && b.age > 1) {
+      const onGround = b.pos.y <= BALL_R + 0.02;
+      const onPlinth = Math.abs(b.pos.y - (PED_H + BALL_R)) < 0.03;
+      if (onGround || onPlinth) {
+        b.rest = true;
+        b.vel.set(0, 0, 0);
+      }
     }
   }
+
+  updateTempt(dt);
 
   // debris: chips and letter chunks
   wordGroup.updateMatrixWorld();
@@ -1076,8 +1557,8 @@ function update(dt) {
     const k = p.life / p.max;
     p.sp.position.addScaledVector(p.vel, dt);
     p.vel.multiplyScalar(Math.exp(-2 * dt));
-    p.sp.scale.setScalar(0.3 + k * p.grow);
-    p.sp.material.opacity = 0.5 * (1 - k);
+    p.sp.scale.setScalar((p.base ?? 0.3) + k * p.grow);
+    p.sp.material.opacity = (p.op ?? 0.5) * (1 - k);
     if (k >= 1) {
       scene.remove(p.sp);
       p.sp.material.dispose();
@@ -1091,14 +1572,18 @@ function update(dt) {
   if (state.phase === 'rebuilding' && state.phaseT > 0.5 && rebuilding === 0) finishRebuild();
 
   crowd.update(t, dt);
+  updateSun(dt);
 
   // camera shake
+  camBase.lerp(camGoal, 1 - Math.exp(-2 * dt));
   state.shake *= Math.exp(-6 * dt);
   camera.position.copy(camBase).add(tmpV.set(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake));
   camera.lookAt(camTarget);
 }
 
-function resize() {
+const camGoal = new THREE.Vector3();
+let framed = false;
+function resize(snap) {
   const w = window.innerWidth,
     h = window.innerHeight;
   renderer.setSize(w, h);
@@ -1106,19 +1591,23 @@ function resize() {
   camera.aspect = aspect;
   camera.fov = aspect < 1 ? 62 : 50;
   camera.updateProjectionMatrix();
-  const halfW = wordWidth / 2 + (aspect < 1 ? 1.0 : 1.6);
+  const halfW = (wordWidth * state.wordScaleGoal) / 2 + (aspect < 1 ? 1.0 : 1.6);
   // keep the held ball on screen (and out of the way) on narrow phones
   const sx = Math.min(1, aspect * 0.9);
   HELD_REST.set(0.5 * sx, aspect < 1 ? -0.66 : -0.42, -1.6);
   HELD_BACK.set(0.64 * sx, aspect < 1 ? -0.46 : -0.22, -1.45);
   const dist = Math.max(14, halfW / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect));
-  camBase.set(0, 1.8, WORD_Z + dist);
+  camGoal.set(0, 1.8 + (state.wordScaleGoal - 1) * 1.5, WORD_Z + dist);
+  if (!framed || snap !== false) camBase.copy(camGoal);
+  framed = true;
+  camTarget.y = 2.3 + (state.wordScaleGoal - 1) * 1.6;
   camera.position.copy(camBase);
   camera.lookAt(camTarget);
 }
 window.addEventListener('resize', resize);
 resize();
 updateHud();
+renderSign();
 
 let last = performance.now();
 function loop(now) {
@@ -1137,7 +1626,8 @@ if (TEST) {
     render() {
       renderer.render(scene, camera);
     },
-    throwAtLetter(i, power = 1, dy = 0) {
+    throwAtLetter(i, power = 1, dy = 0, pitch) {
+      if (pitch) state.call = pitch;
       const L = letters[i];
       const inner = L.samples.reduce((a, b) => (Math.hypot(b.p.x, b.p.y - dy) < Math.hypot(a.p.x, a.p.y - dy) ? b : a));
       const p = L.mesh.localToWorld(new THREE.Vector3(inner.p.x, inner.p.y, L.front));
@@ -1149,6 +1639,24 @@ if (TEST) {
       state.power = power;
       state.chargeT = power * 0.8;
     },
+    call(name) {
+      state.call = name;
+      renderSign();
+    },
+    shakeOff,
+    killLetters(idx) {
+      for (const i of idx) {
+        const L = letters[i];
+        if (!L.alive) continue;
+        L.hp = 0;
+        shatterLetter(L, L.mesh.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 0, -20));
+      }
+    },
+    resume() {
+      state.frozenAt = 0;
+      resume();
+    },
+    balls,
     state,
     stats,
     letters,

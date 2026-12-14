@@ -20,6 +20,9 @@ export class Sfx {
       comp.threshold.value = -16;
       comp.ratio.value = 4;
       this.master.connect(comp).connect(ctx.destination);
+      // crowd sounds go through their own bus so the crowd can be silenced
+      this.crowdBus = ctx.createGain();
+      this.crowdBus.connect(this.master);
 
       const len = ctx.sampleRate * 2;
       this.white = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -136,11 +139,11 @@ export class Sfx {
       [2900, 0.15],
     ];
     for (const [f, g] of layers) {
-      this._noise({ t0: t, dur, freq: f * rand(0.9, 1.1), Q: 1.3, gain: g * level, attack: 0.25, pink: true });
+      this._noise({ t0: t, dur, freq: f * rand(0.9, 1.1), Q: 1.3, gain: g * level, attack: 0.25, pink: true, dest: this.crowdBus });
     }
     const claps = Math.round(dur * 28 * level);
     for (let i = 0; i < claps; i++) {
-      this._noise({ t0: t + rand(0.05, dur * 0.85), dur: rand(0.015, 0.035), type: 'highpass', freq: rand(1200, 2200), Q: 0.7, gain: rand(0.04, 0.12) * level, attack: 0.001 });
+      this._noise({ t0: t + rand(0.05, dur * 0.85), dur: rand(0.015, 0.035), type: 'highpass', freq: rand(1200, 2200), Q: 0.7, gain: rand(0.04, 0.12) * level, attack: 0.001, dest: this.crowdBus });
     }
     const woos = Math.round(1 + level * 3);
     for (let i = 0; i < woos; i++) {
@@ -161,12 +164,102 @@ export class Sfx {
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(0.035 * level, t0 + 0.12);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
-      o.connect(g).connect(this.master);
+      o.connect(g).connect(this.crowdBus);
       o.start(t0);
       lfo.start(t0);
       o.stop(t0 + d + 0.05);
       lfo.stop(t0 + d + 0.05);
     }
+  }
+
+  silenceCrowd(sec) {
+    if (!this.ctx) return;
+    const g = this.crowdBus.gain;
+    const t = this.ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(0, t, 0.04);
+    g.setTargetAtTime(1, t + sec, 0.6);
+  }
+
+  // The tempting offer appears: a soft, sour two-note sting.
+  tempt() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 155.6, dur: 0.9, type: 'triangle', gain: 0.12, attack: 0.08 });
+    this._tone({ t0: t, freq: 164.8, dur: 0.9, type: 'triangle', gain: 0.1, attack: 0.08 });
+    this._tone({ t0: t + 0.05, freq: 622, freqEnd: 587, dur: 0.6, gain: 0.04, attack: 0.05 });
+  }
+
+  temptThrow() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 70, freqEnd: 50, dur: 0.8, type: 'sawtooth', gain: 0.12, attack: 0.1 });
+  }
+
+  // The word swallows the ball and grows.
+  feed() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 320, freqEnd: 55, dur: 0.45, gain: 0.6 });
+    this._tone({ t0: t, freq: 46, freqEnd: 38, dur: 2.4, type: 'sawtooth', gain: 0.22, attack: 0.3 });
+    this._noise({ t0: t, dur: 1.2, type: 'lowpass', freq: 600, freqEnd: 120, gain: 0.35, attack: 0.05 });
+  }
+
+  // A cracked screen.
+  glass() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 120, freqEnd: 45, dur: 0.35, gain: 0.9 });
+    this._noise({ t0: t, dur: 0.3, type: 'highpass', freq: 2400, gain: 0.8, attack: 0.001 });
+    for (let i = 0; i < 16; i++) {
+      this._tone({ t0: t + rand(0, 0.35), freq: rand(2400, 7000), dur: rand(0.05, 0.3), gain: rand(0.03, 0.09), attack: 0.001 });
+    }
+  }
+
+  // Shaking off the tempting pitch: a small warm chime.
+  restraint() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 784, dur: 0.9, gain: 0.13, attack: 0.01 });
+    this._tone({ t0: t + 0.09, freq: 1046.5, dur: 1.0, gain: 0.12, attack: 0.01 });
+    this._tone({ t0: t + 0.18, freq: 1318.5, dur: 1.1, gain: 0.1, attack: 0.01 });
+  }
+
+  // RA: the sun comes up fast. A big low hit, a rising bright major chord, and a cymbal wash.
+  sunrise() {
+    if (!this.ready) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    this._tone({ t0: t, freq: 90, freqEnd: 40, dur: 0.7, gain: 1 });
+    this._noise({ t0: t, dur: 2.2, type: 'highpass', freq: 5000, gain: 0.25, attack: 0.02 });
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(300, t);
+    f.frequency.exponentialRampToValueAtTime(5000, t + 0.9);
+    f.connect(this.master);
+    for (const hz of [130.8, 196, 261.6, 329.6, 392, 523.3]) {
+      for (const det of [-4, 4]) {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = hz;
+        o.detune.value = det;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.045, t + 0.5);
+        g.gain.setValueAtTime(0.045, t + 1.4);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+        o.connect(g).connect(f);
+        o.start(t);
+        o.stop(t + 2.7);
+      }
+    }
+  }
+
+  // RAM: a quick computer chirp.
+  ramOn() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    [880, 1320, 1760, 2640].forEach((hz, i) => this._tone({ t0: t + i * 0.07, freq: hz, dur: 0.09, type: 'square', gain: 0.06, attack: 0.002 }));
   }
 
   // A short, original ballpark-organ flourish for a full demolition.

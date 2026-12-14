@@ -45,11 +45,56 @@
   .pop.big { color: #ffcf3a; font-size: 38px; }
   @keyframes popUp { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.5); } 15% { opacity: 1; transform: translate(-50%, -60%) scale(1.15); } 100% { opacity: 0; transform: translate(-50%, -190%) scale(1); } }
 
+  .num.good { color: #7cf0a8; text-shadow: 0 0 8px rgba(90,230,150,.7); }
+
+  .sign { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px; background: rgba(12,16,26,.82); border: 2px solid rgba(255,255,255,.22); border-radius: 999px; box-shadow: 0 4px 18px rgba(0,0,0,.4); }
+  .sign.flip { animation: flip .32s ease-out; }
+  @keyframes flip { 0% { transform: translateY(6px) scale(.94); opacity: .4; } 100% { transform: none; opacity: 1; } }
+  .mitt { display: flex; gap: 3px; align-items: flex-end; justify-content: center; width: 40px; height: 34px; padding-bottom: 6px; background: #6b3f1f; border-radius: 50% 50% 46% 46%; box-shadow: inset 0 -4px 0 rgba(0,0,0,.25); }
+  .mitt i { display: block; width: 5px; height: 18px; background: #f4ead8; border-radius: 3px; }
+  .call { display: flex; flex-direction: column; line-height: 1.1; min-width: 96px; }
+  .who { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+  #pitch-name { font-size: 17px; font-weight: 800; }
+  .promise { display: none; font: italic 900 14px/1 system-ui, sans-serif; color: #ffd23a; padding: 5px 8px; border-radius: 6px; background: #5b1010; animation: throb .35s infinite alternate; }
+  #shake { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 0; background: #e9e4d4; color: #15121c; font: 800 13px/1 system-ui, sans-serif; cursor: pointer; }
+  #shake:hover { background: #fff; }
+  #shake:focus-visible { outline: 3px solid #ffb43a; outline-offset: 2px; }
+  .sign.tempt { background: rgba(38,30,16,.95); border-color: #8a7a3a; box-shadow: 0 0 24px 4px rgba(120,100,30,.55); }
+  .sign.tempt .mitt { background: #2a2418; }
+  .sign.tempt .promise { display: inline-block; }
+  .sign.tempt #shake { background: #7cf0a8; animation: nudge 1.2s ease-in-out infinite; }
+  @keyframes nudge { 50% { transform: scale(1.07); } }
+  .pop.good { color: #7cf0a8; font-size: 24px; }
+  .pop.dark { color: #c9c28a; font-size: 40px; -webkit-text-stroke: 2px #000; }
+
+  #flash { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 30%, #fffbe0, #ffd860 40%, rgba(255,200,60,0) 80%); opacity: 0; }
+  #flash.go { animation: flash 1.1s ease-out; }
+  @keyframes flash { 0% { opacity: 0; } 12% { opacity: .95; } 100% { opacity: 0; } }
+  #crack { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; opacity: 0; transition: opacity .5s; }
+  #crack.show { opacity: 1; transition: none; }
+  #reflect { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(12,10,22,.45); -webkit-backdrop-filter: grayscale(.85); backdrop-filter: grayscale(.85); cursor: pointer; }
+  #reflect.show { display: flex; animation: fadeIn .4s ease-out; }
+  @keyframes fadeIn { from { opacity: 0; } }
+  #reflect .card { max-width: 520px; padding: 26px 28px; border-radius: 14px; background: rgba(14,12,20,.9); border: 1px solid rgba(255,255,255,.15); color: #f3efe6; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+  #reflect-head { font: 900 clamp(24px, 4.5vw, 34px)/1.1 system-ui, sans-serif; }
+  #reflect-body { margin: 12px 0 18px; font-size: 18px; line-height: 1.45; opacity: .9; }
+  #reflect .go { font-size: 13px; font-weight: 700; letter-spacing: .04em; color: #7cf0a8; }
+  body.frozen .sign, body.frozen .meter { opacity: .3; }
+
   @media (max-width: 520px) {
+    .sign { gap: 6px; white-space: nowrap; }
+    .sign.tempt .mitt { display: none; }
+    .call { min-width: 0; }
+    .promise { font-size: 12px; padding: 4px 6px; }
+    #shake { padding: 0 11px; }
+    #pitch-name { font-size: 15px; }
+    .hint .desk { display: none; }
     .board { top: 10px; left: 10px; padding: 6px 8px 8px; }
-    .cell { min-width: 52px; }
-    .num { font-size: 18px; min-width: 42px; }
-    .lbl { font-size: 9px; }
+    .board-row { gap: 4px; }
+    .cell { min-width: 0; }
+    .num { font-size: 16px; min-width: 36px; }
+    .lbl { font-size: 8px; letter-spacing: .06em; }
+    .board-title { font-size: 9px; }
   }
 </style>
 </head>
@@ -62,15 +107,31 @@
       <div class="cell"><span class="lbl">THROWS</span><span class="num" id="s-throws">0</span></div>
       <div class="cell"><span class="lbl">HITS</span><span class="num" id="s-hits">0</span></div>
       <div class="cell"><span class="lbl">DEMOLISHED</span><span class="num" id="s-demo">0</span></div>
+      <div class="cell"><span class="lbl">RESTRAINT</span><span class="num good" id="s-restraint">0</span></div>
     </div>
   </div>
   <button id="mute" type="button" aria-label="Toggle sound">SOUND: ON</button>
   <div id="banner"><div class="big"></div><div class="small"></div></div>
   <div id="charge">
+    <div id="sign" class="sign">
+      <span class="mitt" id="fingers"></span>
+      <span class="call"><span class="who">Catcher calls</span><span id="pitch-name">Fastball</span></span>
+      <span class="promise">3× DAMAGE!</span>
+      <button id="shake" type="button">Shake off</button>
+    </div>
     <div class="meter"><div class="fill" id="fill"></div><div class="sweet"></div></div>
-    <div class="hint"><b>Hold</b> to wind up · <b>release</b> to throw · max power = heater</div>
+    <div class="hint"><b>Hold</b> to wind up · <b>release</b> to throw<span class="desk"> · <b>right-click</b> or <b>S</b> to shake off</span></div>
   </div>
   <div id="pops"></div>
+</div>
+<div id="flash"></div>
+<canvas id="crack"></canvas>
+<div id="reflect" role="dialog" aria-live="polite">
+  <div class="card">
+    <div id="reflect-head"></div>
+    <p id="reflect-body"></p>
+    <div class="go">Click or tap to keep playing</div>
+  </div>
 </div>
 <script type="module" src="./game.js"></script>
 </body>
