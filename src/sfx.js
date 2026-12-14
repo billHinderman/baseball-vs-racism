@@ -119,10 +119,16 @@ export class Sfx {
     }
   }
 
-  bounce(speed) {
+  bounce(speed, rubber = false) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
     const g = Math.min(0.35, speed * 0.04);
+    if (rubber) {
+      // basketball dribble: a hollow, boomy bounce
+      this._tone({ t0: t, freq: 140, freqEnd: 62, dur: 0.16, gain: g * 1.6 });
+      this._tone({ t0: t, freq: 410, freqEnd: 300, dur: 0.05, gain: g * 0.4 });
+      return;
+    }
     this._tone({ t0: t, freq: 210, freqEnd: 110, dur: 0.08, gain: g });
     this._noise({ t0: t, dur: 0.06, type: 'lowpass', freq: 500, gain: g * 0.8, attack: 0.001 });
   }
@@ -260,6 +266,21 @@ export class Sfx {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
     [880, 1320, 1760, 2640].forEach((hz, i) => this._tone({ t0: t + i * 0.07, freq: hz, dur: 0.09, type: 'square', gain: 0.06, attack: 0.002 }));
+  }
+
+  // Nothing but net.
+  swish() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t0: t, dur: 0.35, freq: 4200, freqEnd: 1600, Q: 0.8, gain: 0.35, attack: 0.03 });
+    this._noise({ t0: t + 0.05, dur: 0.25, freq: 2600, freqEnd: 1200, Q: 1.2, gain: 0.2, attack: 0.02 });
+  }
+
+  // Arena horn.
+  buzzer() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + 0.15;
+    for (const hz of [233, 277, 349]) this._tone({ t0: t, freq: hz, dur: 1.1, type: 'square', gain: 0.07, attack: 0.01 });
   }
 
   // A short, original ballpark-organ flourish for a full demolition.

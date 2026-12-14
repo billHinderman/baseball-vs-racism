@@ -45,6 +45,7 @@ const state = {
   t: 0, phase: 'play', phaseT: 0, charging: false, chargeT: 0, power: 0, heldAppear: 1, shake: 0,
   call: 'fastball', callsSinceOffer: 0, busy: false, frozen: false, frozenAt: 0, tempt: null,
   maxHp: BASE_HP, wordScale: 1, wordScaleGoal: 1, hush: 0,
+  word: 'RACISM', straight: false, hoops: false,
 };
 const stats = { throws: 0, hits: 0, demolished: 0, restraint: 0 };
 
@@ -587,6 +588,16 @@ const ramGeos = (() => {
   }
   return parts.map((p) => mergeGeometries(p));
 })();
+// What you're throwing right now. The word on the plinth decides first, then the court.
+function projectileKind() {
+  if (state.word === 'R') return 'r';
+  if (state.ram) return 'ram';
+  if (state.hoops) return 'hoop';
+  return 'normal';
+}
+function makeProjectile(kind) {
+  return kind === 'r' ? makeR() : kind === 'ram' ? makeRam() : kind === 'hoop' ? makeHoop() : makeBall();
+}
 function makeRam() {
   const g = new THREE.Group();
   ramGeos.forEach((geo, i) => {
@@ -594,6 +605,53 @@ function makeRam() {
     mesh.castShadow = i === 0;
     g.add(mesh);
   });
+  return g;
+}
+
+// The ball as a letter R (when only R is left standing).
+const rGeo = (() => {
+  const g = new TextGeometry('R', { font, size: 0.5, depth: 0.14, curveSegments: 6, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.015, bevelSegments: 2 });
+  g.center();
+  return g;
+})();
+const rMat = new THREE.MeshStandardMaterial({ color: 0xf3eee2, roughness: 0.5, emissive: 0x2a0606 });
+function makeR() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(rGeo, rMat);
+  m.castShadow = true;
+  g.add(m);
+  return g;
+}
+
+// Basketball (after a throw goes through the C).
+const HOOP_R = 0.26;
+const hoopMat = new THREE.MeshStandardMaterial({
+  roughness: 0.75,
+  map: canvasTex(512, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#d4601f';
+    ctx.fillRect(0, 0, w, h);
+    speckle(ctx, w, h, 14000, 'rgba(255,190,140,0.12)', 'rgba(70,20,0,0.2)');
+    ctx.strokeStyle = '#1b0f08';
+    ctx.lineWidth = 5;
+    const path = (f) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const [x, y] = f(i / 64);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+    };
+    path((t) => [t * w, h / 2]);
+    for (const u of [0.25, 0.75]) path((t) => [u * w, t * h]);
+    for (const u of [0, 0.5, 1]) for (const sgn of [-1, 1]) path((t) => [(u + sgn * 0.11 * Math.sin(Math.PI * t)) * w, t * h]);
+  }),
+});
+const hoopGeo = new THREE.SphereGeometry(HOOP_R, 32, 16);
+function makeHoop() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(hoopGeo, hoopMat);
+  m.castShadow = true;
+  g.add(m);
   return g;
 }
 
@@ -608,13 +666,13 @@ function makeBall(murky = false) {
 }
 
 const held = new THREE.Group();
-const heldLooks = { normal: makeBall(), murky: makeBall(true), ram: makeRam() };
+const heldLooks = { normal: makeBall(), murky: makeBall(true), ram: makeRam(), r: makeR(), hoop: makeHoop() };
 for (const k in heldLooks) {
   heldLooks[k].traverse((o) => (o.castShadow = false));
   held.add(heldLooks[k]);
 }
 function setHeldLook() {
-  const look = state.call === 'racist' ? 'murky' : state.ram ? 'ram' : 'normal';
+  const look = state.call === 'racist' ? 'murky' : projectileKind();
   for (const k in heldLooks) heldLooks[k].visible = k === look;
 }
 camera.add(held);
@@ -790,7 +848,7 @@ function throwBall(power, target) {
   state.power = 0;
   if (state.call === 'racist') return throwTempt(origin, power);
 
-  const P = PITCHES[state.call];
+  const P = state.straight ? { ...PITCHES[state.call], bx: 0, by: 0 } : PITCHES[state.call];
   const tgt = target ? target.clone() : aimPoint(aimNdc, new THREE.Vector3());
   // Solve for the launch velocity that lands exactly on the aim point at full power, with
   // gravity and the pitch's break included. Weaker throws are slower, so they drop and break more.
@@ -801,17 +859,18 @@ function throwBall(power, target) {
   const kx = (P.bx * (P.nx + 1) * (P.nx + 2)) / (T * T);
   const ky = (P.by * (P.ny + 1) * (P.ny + 2)) / (T * T);
   const vel = d.addScaledVector(right, -P.bx).addScaledVector(UP, -P.by).multiplyScalar(1 / T);
-  vel.y += 0.5 * G * T;
+  if (!state.straight) vel.y += 0.5 * G * T;
   vel.multiplyScalar(0.36 + 0.64 * power);
 
-  const mesh = state.ram ? makeRam() : makeBall();
+  const kind = projectileKind();
+  const mesh = makeProjectile(kind);
   mesh.quaternion.random();
   mesh.position.copy(origin);
   scene.add(mesh);
   // spin that matches the pitch: backspin, topspin, or sideways
   const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
   const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
-  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk: { T, right, kx, ky, nx: P.nx, ny: P.ny }, pitch: state.call, rest: false, ram: state.ram });
+  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk: { T, right, kx, ky, nx: P.nx, ny: P.ny }, pitch: state.call, rest: false, kind, r: kind === 'hoop' ? HOOP_R : BALL_R, straight: state.straight, prevCz: Infinity });
 
   sfx.whoosh(power * (P.speed / SPEED_MAX));
   newCall(true);
@@ -862,13 +921,38 @@ function checkLetters(ball) {
   for (const L of letters) {
     if (!L.alive) continue;
     const lp = L.mesh.worldToLocal(tmpV.copy(ball.pos));
-    if (Math.abs(lp.x) > L.size.x / 2 + BALL_R || Math.abs(lp.y) > L.size.y / 2 + BALL_R || Math.abs(lp.z) > L.size.z / 2 + BALL_R) continue;
-    const r = BALL_R * 0.8;
+    const br = ball.r;
+    if (Math.abs(lp.x) > L.size.x / 2 + br || Math.abs(lp.y) > L.size.y / 2 + br || Math.abs(lp.z) > L.size.z / 2 + br) continue;
+    const r = br * 0.8;
     if (!(insideLetter(L, lp.x, lp.y) || insideLetter(L, lp.x + r, lp.y) || insideLetter(L, lp.x - r, lp.y) || insideLetter(L, lp.x, lp.y + r) || insideLetter(L, lp.x, lp.y - r))) continue;
     hitLetter(L, ball, lp.clone());
     return true;
   }
   return false;
+}
+
+// A live ball that crosses the C's plane inside its outline without touching it went through the hole.
+function checkThroughC(b) {
+  const C = letters[2];
+  if (!C.alive) return;
+  const lp = C.mesh.worldToLocal(tmpV2.copy(b.pos));
+  const inside = Math.abs(lp.x) < C.size.x / 2 && Math.abs(lp.y) < C.size.y / 2;
+  if (b.prevCz > 0 && lp.z <= 0 && inside) swish(C);
+  b.prevCz = lp.z;
+}
+function swish(C) {
+  const at = C.mesh.getWorldPosition(new THREE.Vector3());
+  sfx.swish();
+  sfx.cheer(0.8, 2);
+  crowd.excite(0.9, 0.8);
+  if (!state.hoops) {
+    state.hoops = true;
+    sfx.buzzer();
+    banner('SWISH!', "Now it's basketball.", 2600);
+    setHeldLook();
+  } else {
+    pop('SWISH! +2', at, 'big');
+  }
 }
 
 function hitLetter(L, ball, lp) {
@@ -879,7 +963,7 @@ function hitLetter(L, ball, lp) {
   const local = new THREE.Vector3(lp.x, lp.y, L.front);
   const contact = L.mesh.localToWorld(local.clone());
   const n = new THREE.Vector3(0, 0, 1).transformDirection(L.mesh.matrixWorld);
-  ball.pos.copy(contact).addScaledVector(n, BALL_R + 0.03);
+  ball.pos.copy(contact).addScaledVector(n, ball.r + 0.03);
   const vn = ball.vel.dot(n);
   if (vn < 0) ball.vel.addScaledVector(n, -1.35 * vn);
   ball.vel.multiplyScalar(0.55);
@@ -910,7 +994,8 @@ function hitLetter(L, ball, lp) {
     spawnChips(L, contact, n, ball.heater ? 12 : 8);
     sfx.cheer(0.45, 1.6);
     crowd.excite(0.5, 0.6);
-    pop(ball.ram ? pick(['+16 GB!', 'DDR5!', 'MORE RAM!']) : ball.heater ? (ball.pitch === 'fastball' ? 'HEATER!' : 'MAX POWER!') : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
+    const label = { ram: pick(['+16 GB!', 'DDR5!', 'MORE RAM!']), r: 'R!', hoop: pick(['BRICK!', 'OFF THE RIM!', 'BOARDS!']) }[ball.kind];
+    pop(label ? label : ball.heater ? (ball.pitch === 'fastball' ? 'HEATER!' : 'MAX POWER!') : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
   } else {
     shatterLetter(L, contact, ballVel);
   }
@@ -1318,6 +1403,18 @@ function checkWord() {
     .filter((l) => l.alive)
     .map((l) => l.ch)
     .join('');
+  const prev = state.word;
+  state.word = w;
+  if (w === 'CIS' && prev !== 'CIS') {
+    sfx.ramOn();
+    banner('CIS', 'Every pitch flies straight now.', 2400);
+  }
+  state.straight = w === 'CIS';
+  if (w === 'R' && prev !== 'R') {
+    sfx.ramOn();
+    banner('R', 'Your ball is an R now.', 2400);
+  }
+  if (w !== prev) setHeldLook();
   const ra = w === 'RA';
   if (ra && !state.sunUp) {
     state.sunUp = true;
@@ -1422,9 +1519,12 @@ function update(dt) {
     const b = balls[i];
     if (b.rest) continue; // balls are never removed; once still they just stop simulating
     b.age += dt;
+    const R0 = b.r;
     for (let s = 0; s < SUB; s++) {
-      b.vel.y -= G * h;
-      if (b.live) {
+      // CIS: dead straight until it hits something or is well past the word
+      if (b.straight && (!b.live || b.pos.z < WORD_Z - 4 || b.age > 2.5)) b.straight = false;
+      if (!b.straight) b.vel.y -= G * h;
+      if (b.live && !b.straight) {
         // the pitch's break, growing through the flight
         b.t += h;
         const br = b.brk;
@@ -1435,18 +1535,19 @@ function update(dt) {
       }
       b.pos.addScaledVector(b.vel, h);
       if (b.live && checkLetters(b)) continue;
-      if (collideBox(b.pos, b.vel, BALL_R, pedBox, 0.4, 0.85)) {
-        if (b.live) sfx.bounce(b.vel.length());
+      if (b.live) checkThroughC(b);
+      if (collideBox(b.pos, b.vel, R0, pedBox, b.kind === 'hoop' ? 0.7 : 0.4, 0.85)) {
+        if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
         b.live = false;
       }
-      if (b.pos.y < BALL_R) {
+      if (b.pos.y < R0) {
         const impact = -b.vel.y;
-        b.pos.y = BALL_R;
+        b.pos.y = R0;
         if (impact > 0.8) {
-          b.vel.y = impact * 0.42;
-          b.vel.x *= 0.8;
-          b.vel.z *= 0.8;
-          if (impact > 2.5) sfx.bounce(impact);
+          b.vel.y = impact * (b.kind === 'hoop' ? 0.74 : 0.42);
+          b.vel.x *= b.kind === 'hoop' ? 0.92 : 0.8;
+          b.vel.z *= b.kind === 'hoop' ? 0.92 : 0.8;
+          if (impact > (b.kind === 'hoop' ? 1.2 : 2.5)) sfx.bounce(impact, b.kind === 'hoop');
         } else {
           b.vel.y = 0;
           b.vel.x *= 1 - 1.2 * h;
@@ -1458,7 +1559,7 @@ function update(dt) {
       const dx = b.pos.x,
         dz = b.pos.z - WORD_Z;
       const R = Math.hypot(dx, dz);
-      if (dz < 0 && R > WALL_R - BALL_R && R < WALL_R + 0.6 && b.pos.y < 1.4 + BALL_R && Math.abs(Math.atan2(dx, -dz)) < STAND_SPAN) {
+      if (dz < 0 && R > WALL_R - R0 && R < WALL_R + 0.6 && b.pos.y < 1.4 + R0 && Math.abs(Math.atan2(dx, -dz)) < STAND_SPAN) {
         const nx = -dx / R,
           nz = -dz / R;
         const vn = b.vel.x * nx + b.vel.z * nz;
@@ -1466,23 +1567,23 @@ function update(dt) {
           b.vel.x -= 1.5 * vn * nx;
           b.vel.z -= 1.5 * vn * nz;
         }
-        b.pos.x = -nx * (WALL_R - BALL_R);
-        b.pos.z = WORD_Z - nz * (WALL_R - BALL_R);
+        b.pos.x = -nx * (WALL_R - R0);
+        b.pos.z = WORD_Z - nz * (WALL_R - R0);
         b.live = false;
       }
     }
     b.mesh.position.copy(b.pos);
     const sp = Math.hypot(b.vel.x, b.vel.z);
-    if (b.pos.y <= BALL_R + 0.01 && sp > 0.05) {
+    if (b.pos.y <= R0 + 0.01 && sp > 0.05 && b.kind !== 'r') {
       b.spinAxis.set(b.vel.z, 0, -b.vel.x).normalize();
-      b.spin = sp / BALL_R;
+      b.spin = sp / R0;
     }
     b.mesh.rotateOnWorldAxis(b.spinAxis, b.spin * dt);
     if (b.live && b.age > 0.03) trail(b.pos, 0xffffff, 0.12);
     // at rest on the ground or the plinth: stop simulating, but keep the ball forever
     if (!b.live && sp < 0.06 && Math.abs(b.vel.y) < 0.05 && b.age > 1) {
-      const onGround = b.pos.y <= BALL_R + 0.02;
-      const onPlinth = Math.abs(b.pos.y - (PED_H + BALL_R)) < 0.03;
+      const onGround = b.pos.y <= R0 + 0.02;
+      const onPlinth = Math.abs(b.pos.y - (PED_H + R0)) < 0.03;
       if (onGround || onPlinth) {
         b.rest = true;
         b.vel.set(0, 0, 0);
@@ -1644,6 +1745,11 @@ if (TEST) {
       renderSign();
     },
     shakeOff,
+    throwThrough(i, power = 1) {
+      const L = letters[i];
+      state.heldAppear = 1;
+      throwBall(power, L.mesh.localToWorld(new THREE.Vector3(0, 0, L.front)));
+    },
     killLetters(idx) {
       for (const i of idx) {
         const L = letters[i];
