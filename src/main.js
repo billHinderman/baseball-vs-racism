@@ -2,12 +2,6 @@ import * as THREE from 'three';
 import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js';
 import { Font } from 'three/examples/jsm/loaders/FontLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import fontJson from './font.json';
 import { Sfx } from './sfx.js';
 
@@ -54,34 +48,6 @@ const state = {
   word: 'RACISM', straight: false, hoops: false,
 };
 const stats = { throws: 0, hits: 0, demolished: 0, restraint: 0 };
-state.timeScale = 1;
-
-// AAA progression is saved in this browser only (per viewer, may be missing).
-const SAVE_KEY = 'bvr-aaa-v1';
-const PROFILE_DEFAULTS = {
-  xp: 0, level: 1, crates: 1, legendary: 0, skins: ['classic'], equipped: 'classic', ach: {}, words: [],
-  throws: 0, misses: 0, restraints: 0, login: { last: null, day: 0 },
-  gfx: { bloom: true, flare: true, grain: 0.55, ca: 0.6, fov: 0, preset: 'Ultra', rt: 'Psycho', up: 'Vibes' },
-};
-const profile = (() => {
-  let saved = {};
-  try {
-    if (!TEST) saved = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {};
-  } catch {}
-  const p = { ...JSON.parse(JSON.stringify(PROFILE_DEFAULTS)), ...saved };
-  p.gfx = { ...PROFILE_DEFAULTS.gfx, ...(saved.gfx || {}) };
-  p.login = { ...PROFILE_DEFAULTS.login, ...(saved.login || {}) };
-  return p;
-})();
-let saveTimer;
-function saveProfile() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(profile));
-    } catch {}
-  }, 250);
-}
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -114,7 +80,6 @@ const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
 scene.add(camera);
 const camBase = new THREE.Vector3();
 const camTarget = new THREE.Vector3(0, 2.3, WORD_Z);
-const camTargetBase = camTarget.clone();
 
 const sfx = new Sfx();
 
@@ -290,7 +255,6 @@ scene.add(rim, rim.target);
 // Stands, backstop wall, light towers, crowd
 // ---------------------------------------------------------------------------
 const crowd = { level: 0, hold: 0 };
-const towerLamps = [];
 {
   const standMat = new THREE.MeshStandardMaterial({ color: 0x2b3040, roughness: 0.9 });
   const rows = 9;
@@ -337,7 +301,6 @@ const towerLamps = [];
     const panel = new THREE.Group();
     panel.position.set(x, 20.5, z);
     panel.lookAt(0, 3, WORD_Z + 4);
-    towerLamps.push(panel.position.clone());
     const frame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 0.4), poleMat);
     panel.add(frame);
     for (let i = 0; i < 4; i++) {
@@ -586,55 +549,6 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
 const ballGeo = new THREE.SphereGeometry(BALL_R, 32, 16);
 const ballMat = new THREE.MeshStandardMaterial({ color: 0xf3eee2, roughness: 0.55 });
 const seamMat = new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.6 });
-
-// Ball skins from loot crates. Metal ones reflect a soft studio environment.
-const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-const sm = (color, rough = 0.55, metal = 0, emissive = 0, extra = {}) =>
-  new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, emissive, envMap: metal > 0.3 ? envTex : null, ...extra });
-const galaxyTex = canvasTex(256, 128, (ctx, w, h) => {
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, '#0b0626');
-  g.addColorStop(1, '#1d0b40');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  for (const [c, n] of [
-    ['rgba(160,80,255,0.35)', 5],
-    ['rgba(60,220,255,0.25)', 4],
-  ])
-    for (let i = 0; i < n; i++) {
-      const x = rand(0, w),
-        y = rand(0, h),
-        r = rand(18, 50);
-      const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-      rg.addColorStop(0, c);
-      rg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, w, h);
-    }
-  ctx.fillStyle = '#fff';
-  for (let i = 0; i < 260; i++) ctx.fillRect(rand(0, w), rand(0, h), rand(0.5, 1.6), rand(0.5, 1.6));
-});
-const prismTex = canvasTex(256, 16, (ctx, w, h) => {
-  const g = ctx.createLinearGradient(0, 0, w, 0);
-  for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${i * 60},95%,60%)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-});
-const SKINS = {
-  classic: { name: 'Classic', rarity: 'common', ball: ballMat, seam: seamMat, sw: '#f3eee2' },
-  sandlot: { name: 'Sandlot', rarity: 'common', ball: sm(0xd8c49a, 0.85), seam: sm(0x7a3020), sw: '#d8c49a' },
-  grass: { name: 'Grass-Stained', rarity: 'common', ball: sm(0xc7d39f, 0.8), seam: sm(0x9c2020), sw: '#c7d39f' },
-  midnight: { name: 'Midnight', rarity: 'common', ball: sm(0x23283d, 0.6), seam: sm(0xe8e8e8), sw: '#23283d' },
-  chrome: { name: 'Chrome', rarity: 'rare', ball: sm(0xe8e8e8, 0.12, 1), seam: sm(0x2244ff, 0.3, 0.5), sw: 'linear-gradient(135deg,#fff,#888 50%,#eee)' },
-  ice: { name: 'Ice', rarity: 'rare', ball: sm(0xbfe7ff, 0.15, 0, 0x163a52), seam: sm(0xffffff), sw: '#bfe7ff' },
-  neon: { name: 'Neon', rarity: 'rare', ball: sm(0x141414, 0.4), seam: sm(0x000000, 0.4, 0, 0xff2bd6), sw: 'radial-gradient(#141414 55%,#ff2bd6)' },
-  lava: { name: 'Lava', rarity: 'epic', ball: sm(0x2b0c04, 0.8, 0, 0x7a1e04), seam: sm(0x000000, 0.5, 0, 0xffb020), sw: 'radial-gradient(#ff7a1a,#2b0c04)' },
-  obsidian: { name: 'Obsidian', rarity: 'epic', ball: sm(0x0b0b12, 0.05, 0.6), seam: sm(0x000000, 0.4, 0, 0x9b5cff), sw: 'radial-gradient(#3a2a5a,#0b0b12)' },
-  galaxy: { name: 'Galaxy', rarity: 'epic', ball: sm(0xffffff, 0.5, 0, 0x555555, { map: galaxyTex, emissiveMap: galaxyTex }), seam: sm(0x000000, 0.4, 0, 0x7cf0ff), sw: 'radial-gradient(#6a3cff,#0b0626)' },
-  gold: { name: '24K Gold', rarity: 'legendary', ball: sm(0xffc43a, 0.2, 1), seam: sm(0x7a1010, 0.4, 0.4), sw: 'linear-gradient(135deg,#fff3b0,#ffc43a 45%,#a8730f)' },
-  disco: { name: 'Disco', rarity: 'legendary', ball: sm(0xdfe3ff, 0.05, 1, 0, { flatShading: true }), seam: sm(0x000000, 0.4, 0, 0xff66cc), sw: 'conic-gradient(#fff,#99a,#fff,#ccd,#fff)' },
-  prism: { name: 'Prismatic', rarity: 'legendary', ball: sm(0xffffff, 0.3, 0, 0x444444, { map: prismTex, emissiveMap: prismTex }), seam: sm(0xffffff), sw: 'linear-gradient(90deg,red,orange,yellow,lime,cyan,blue,violet)' },
-};
 const seamGeo = (() => {
   // The classic baseball seam curve lies on a sphere when a + b = 1 and c = 2*sqrt(ab).
   const a = 0.7,
@@ -746,11 +660,10 @@ function makeHoop() {
 const murkMat = new THREE.MeshStandardMaterial({ color: 0x4a4430, roughness: 0.95, emissive: 0x16060e });
 const murkSeam = new THREE.MeshStandardMaterial({ color: 0x220808, roughness: 0.9 });
 function makeBall(murky = false) {
-  const sk = SKINS[profile.equipped] || SKINS.classic;
   const g = new THREE.Group();
-  const s = new THREE.Mesh(ballGeo, murky ? murkMat : sk.ball);
+  const s = new THREE.Mesh(ballGeo, murky ? murkMat : ballMat);
   s.castShadow = true;
-  g.add(s, new THREE.Mesh(seamGeo, murky ? murkSeam : sk.seam));
+  g.add(s, new THREE.Mesh(seamGeo, murky ? murkSeam : seamMat));
   return g;
 }
 
@@ -845,11 +758,6 @@ function setAim(e) {
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   sfx.ensure();
-  if (state.modal) return;
-  if (state.kc) {
-    if (state.kc.t > 0.3) endKillcam();
-    return;
-  }
   if (state.frozen || state.busy) return;
   if (state.word === 'AI') return popAt('AUTOPILOT ENGAGED', e.clientX, e.clientY, 'good');
   if (e.pointerType === 'mouse' && e.button === 2) return shakeOff();
@@ -921,7 +829,7 @@ function newCall(allowTempt = true) {
   renderSign();
 }
 function shakeOff() {
-  if (state.charging || state.busy || state.frozen || state.modal || state.word === 'AI') return;
+  if (state.charging || state.busy || state.frozen || state.word === 'AI') return;
   if (state.call === 'racist') {
     stats.restraint++;
     updateHud();
@@ -930,10 +838,8 @@ function shakeOff() {
     sfx.restraint();
     sfx.cheer(0.35, 1.4);
     crowd.excite(0.45, 0.5);
-    aaa('restraint');
     newCall(false);
   } else {
-    aaa('shake');
     newCall(true);
   }
 }
@@ -966,7 +872,6 @@ function throwBall(power, target) {
 
   sfx.whoosh(power * (P.speed / SPEED_MAX));
   onThrowWord(P, power, rc);
-  aaa('throw');
   newCall(true);
 }
 
@@ -1055,7 +960,6 @@ function swish(C) {
   sfx.swish();
   sfx.cheer(0.8, 2);
   crowd.excite(0.9, 0.8);
-  aaa('swish');
   if (!state.hoops) {
     state.hoops = true;
     sfx.buzzer();
@@ -1090,7 +994,6 @@ function hitLetter(L, ball, lp) {
   updateHud();
   if (state.word === 'C' && L.ch === 'C' && !ball.heater) return playC(L, local, contact);
   onHitWord(L, L.hp - (ball.heater ? 2 : 1) <= 0);
-  aaa('hit', { heater: ball.heater, pitch: ball.pitch, contact });
   const dmg = ball.heater ? 2 : 1;
   L.hp -= dmg;
   sfx.hit(ball.heater);
@@ -1198,7 +1101,6 @@ function spawnDust(at, count, size, color = 0xc9b48f) {
 }
 
 function shatterLetter(L, contact, ballVel) {
-  aaa('shatter', { L });
   L.alive = false;
   L.mesh.visible = false;
   L.mesh.updateMatrixWorld(true);
@@ -1230,7 +1132,6 @@ function shatterLetter(L, contact, ballVel) {
 }
 
 function demolish() {
-  aaa('demolish');
   stats.demolished++;
   updateHud();
   state.phase = 'demolished';
@@ -1268,7 +1169,6 @@ function finishRebuild() {
   }
   state.phase = 'play';
   checkWord();
-  aaa('rebuild');
   pop("IT'S BACK.", new THREE.Vector3(0, PED_H + HOVER + 2.6, WORD_Z), 'big');
   banner('It keeps coming back.', 'Keep throwing.', 2800);
 }
@@ -1291,8 +1191,6 @@ const bez = (a, c, b, k, out) =>
   );
 
 function throwTempt(origin) {
-  aaa('throw');
-  aaa('tempt');
   state.busy = true;
   state.heldAppear = -10; // no ball in hand until the reflection is dismissed
   const mesh = makeBall(true);
@@ -1543,7 +1441,6 @@ function checkWord() {
     WORD_MODES[prev]?.exit?.();
     WORD_MODES[w]?.enter?.();
     setHeldLook();
-    if (['RA', 'RAM', 'CIS', 'R'].includes(w) || WORD_MODES[w]) aaa('word', { w });
   }
   const ra = w === 'RA';
   if (ra && !state.sunUp) {
@@ -1616,7 +1513,6 @@ function checkSun(b) {
   b.didHit = true;
   if (state.plague) return;
   state.sunAnger = 1;
-  aaa('sun');
   sfx.sunHit();
   pop('YOU HIT RA.', sun.position, 'dark');
   setTimeout(startPlague, 700);
@@ -1919,7 +1815,6 @@ function hoopCollide(b) {
     sfx.cheer(0.9, 2);
     crowd.excite(1, 0.8);
     pop(b.touched ? `BUCKET! ${state.points} PTS` : `NOTHING BUT NET! ${state.points} PTS`, c, 'big');
-    aaa('bucket');
     b.didHit = true;
     b.touched = true;
   }
@@ -1998,7 +1893,6 @@ function playC(L, local, contact) {
   L.flash = 0.6;
   L.wobble = 0.12;
   pop(C_NAMES[i] + (i >= 7 ? "'" : ''), contact, 'good');
-  aaa('note');
 }
 
 // --- I: the stadium empties ---
@@ -2020,7 +1914,6 @@ function onHitWord(L, killed) {
   asmLog(killed ? `call  shatter          ; ${L.ch} is gone` : `dec   byte [${L.ch}.hp]`);
 }
 function onMissWord() {
-  aaa('miss');
   announce(pick(CALL_MISS));
   asmLog('jmp   .miss');
 }
@@ -2160,584 +2053,6 @@ function updateWords(dt) {
   } else spot.intensity = 0;
 }
 
-// ===========================================================================
-// The AAA layer: XP for everything, level-ups, achievements, damage numbers,
-// a battle pass, loot crates, daily login rewards, a slow-mo killcam,
-// post-processing, and a graphics menu that mostly lies.
-// ===========================================================================
-
-// --- post-processing: bloom, then grain + chromatic aberration + vignette ---
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.45, 0.5, 0.86);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
-const fx = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: 0 }, ca: { value: 0 }, vig: { value: 0.55 }, kc: { value: 0 }, res: { value: new THREE.Vector2(1, 1) } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float time; uniform float grain; uniform float ca; uniform float vig; uniform float kc; uniform vec2 res;
-    varying vec2 vUv;
-    float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time * 61.7) * 43758.5453); }
-    void main(){
-      vec2 d = vUv - 0.5; float r2 = dot(d, d);
-      vec2 off = d * (ca * 0.014 + kc * 0.02) * (0.3 + r2 * 2.5);
-      vec3 c = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
-      c += (rnd(floor(vUv * res)) - 0.5) * grain * 0.1;
-      float v = smoothstep(0.95, 0.15, r2 * (1.6 + kc * 1.5));
-      c *= mix(1.0, v, vig + kc * 0.3);
-      c = mix(c, vec3(dot(c, vec3(0.299, 0.587, 0.114))), kc * 0.35);
-      gl_FragColor = vec4(c, 1.0);
-    }`,
-});
-composer.addPass(fx);
-
-// Lens flares: screen-space ghosts from the light towers and the sun.
-const GHOSTS = [
-  [0, 190, 'rgba(255,240,205,.5)'],
-  [0.35, 42, 'rgba(120,200,255,.22)'],
-  [0.7, 74, 'rgba(255,160,90,.15)'],
-  [1.15, 28, 'rgba(160,255,180,.22)'],
-  [1.5, 120, 'rgba(140,120,255,.11)'],
-  [1.9, 54, 'rgba(255,220,120,.17)'],
-];
-const flareEls = [0, 1, 2].map(() =>
-  GHOSTS.map(([, size, col]) => {
-    const el = document.createElement('i');
-    el.style.width = el.style.height = size + 'px';
-    el.style.background = `radial-gradient(circle, ${col}, rgba(0,0,0,0) 70%)`;
-    $('flares').appendChild(el);
-    return el;
-  })
-);
-function updateFlares() {
-  const W = window.innerWidth,
-    H = window.innerHeight,
-    cx = W / 2,
-    cy = H / 2;
-  [towerLamps[0], towerLamps[1], sun.visible ? sun.position : null].forEach((p, i) => {
-    let fade = 0,
-      x = 0,
-      y = 0;
-    if (profile.gfx.flare && p) {
-      const v = tmpV.copy(p).project(camera);
-      if (v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15) {
-        x = ((v.x + 1) / 2) * W;
-        y = ((1 - v.y) / 2) * H;
-        fade = clamp(1.25 - Math.hypot(x - cx, y - cy) / Math.hypot(cx, cy), 0.3, 1) * (state.frozen ? 0 : 1);
-      }
-    }
-    flareEls[i].forEach((el, j) => {
-      const [f, size] = GHOSTS[j];
-      el.style.transform = `translate(${x + (cx - x) * f - size / 2}px, ${y + (cy - y) * f - size / 2}px)`;
-      el.style.opacity = fade.toFixed(2);
-    });
-  });
-}
-function updatePost(dt) {
-  const g = profile.gfx;
-  fx.uniforms.time.value += dt;
-  fx.uniforms.grain.value = g.grain;
-  fx.uniforms.ca.value = g.ca;
-  fx.uniforms.kc.value = state.kcK || 0;
-  renderer.getDrawingBufferSize(fx.uniforms.res.value);
-  bloom.enabled = g.bloom;
-  updateFlares();
-}
-
-// --- slow-mo killcam ---
-function killcam(L, dur = 1.25) {
-  const target = L.mesh.getWorldPosition(new THREE.Vector3());
-  if (state.kc) {
-    state.kc.target.copy(target);
-    state.kc.dur = Math.max(state.kc.dur, state.kc.t + dur * 0.8);
-    return;
-  }
-  state.kc = { t: 0, dur, target };
-  $('kc-label').textContent = 'KILLCAM';
-  document.body.classList.add('killcam');
-  sfx.killcam();
-  sfx.muffle(true);
-}
-function endKillcam() {
-  state.kc = null;
-  document.body.classList.remove('killcam');
-  sfx.muffle(false);
-}
-function updateKillcam(dt) {
-  const kc = state.kc;
-  let k = 0;
-  if (kc) {
-    kc.t += dt;
-    k = clamp(Math.min(kc.t / 0.15, (kc.dur - kc.t) / 0.3), 0, 1);
-    if (kc.t >= kc.dur) endKillcam();
-  }
-  state.kcK = k;
-  state.timeScale = 1 - 0.82 * k;
-  if (state.baseFov) {
-    camera.fov = state.baseFov - 15 * k;
-    camera.updateProjectionMatrix();
-  }
-  camTarget.copy(camTargetBase);
-  if (kc) camTarget.lerp(kc.target, 0.55 * k);
-}
-
-// --- XP, levels, damage numbers ---
-const need = (lv) => 100 + lv * 40;
-function addXP(n) {
-  if (n <= 0) return;
-  profile.xp += n;
-  const el = document.createElement('span');
-  el.className = 'xpg';
-  el.textContent = '+' + n + ' XP';
-  $('xpgains').appendChild(el);
-  setTimeout(() => el.remove(), 1100);
-  while (profile.xp >= need(profile.level) && profile.level < 100) {
-    profile.xp -= need(profile.level);
-    profile.level++;
-    levelUp(profile.level);
-  }
-  renderXP();
-  saveProfile();
-}
-function renderXP() {
-  const nd = need(profile.level);
-  $('lv').textContent = 'LV ' + profile.level;
-  $('xpfill').style.width = Math.min(100, (profile.xp / nd) * 100).toFixed(1) + '%';
-  $('xptext').textContent = `${profile.xp} / ${nd} XP`;
-  $('pass-tier').textContent = profile.level;
-  const c = profile.crates + profile.legendary;
-  $('crate-count').textContent = c;
-  $('btn-crates').classList.toggle('has', c > 0);
-}
-function dmgNumber(contact, heater) {
-  const base = Math.round(rand(820, 1480));
-  const n = heater ? Math.round(base * rand(3.1, 3.8)) : base;
-  pop((heater ? 'CRIT -' : '-') + n.toLocaleString('en-US'), contact.clone().add(tmpV2.set(rand(-0.5, 0.5), 0.7, 0)), heater ? 'dmg crit' : 'dmg');
-}
-
-// --- battle pass ---
-const FREE_COSMETIC = ['Player Card: "Pitch Perfect"', 'Title: "The Closer"', 'Spray: Foam Finger', 'Banner: Ballpark Dusk', '+0% XP Boost', 'Emote: Tip Cap', 'Title: "Utility Player"', 'Sticker: Rally Cap', 'Title: "Bullpen Legend"', 'Frame: Chalk Line'];
-const PREMIUM = ['Skin: Diamond Ball', 'Emote: Bat Flip', 'Premium Crate x3', 'Title: "Whale"', 'Skin: Holo Ball', 'Finisher: Fireworks', '+10% XP Boost', 'Announcer: Deluxe', 'Trail: Money Rain', 'Title: "Day One Supporter"'];
-function freeReward(t) {
-  if (t % 10 === 0) return { kind: 'legendary', label: 'Legendary Crate' };
-  if (t % 3 === 0) return { kind: 'crate', label: 'Crate' };
-  return { kind: 'cosmetic', label: FREE_COSMETIC[t % FREE_COSMETIC.length] };
-}
-function levelUp(lv) {
-  const r = freeReward(lv);
-  if (r.kind === 'crate') profile.crates++;
-  if (r.kind === 'legendary') profile.legendary++;
-  $('lu-n').textContent = lv;
-  $('lu-r').textContent = 'Tier ' + lv + ' reward: ' + r.label;
-  const el = $('levelup');
-  el.classList.remove('go');
-  void el.offsetWidth;
-  el.classList.add('go');
-  sfx.levelUp();
-  if (lv >= 10) unlock('level10');
-}
-
-// --- achievements ---
-const ACH = {
-  open: ['Welcome, Rookie', 'Open the game.'],
-  login: ['Daily Grind', 'Claim a daily reward.'],
-  throw1: ['First Pitch', 'Throw a ball.'],
-  hit1: ['Contact!', 'Hit a letter.'],
-  shatter1: ['Shattered', 'Shatter a letter.'],
-  demolish1: ['Demolition Crew', 'Knock down every letter.'],
-  rebuild1: ['It Keeps Coming Back', 'Watch it rebuild.'],
-  heater: ['Heat Check', 'Land a max-power throw.'],
-  curve: ['Uncle Charlie', 'Hit with a curveball.'],
-  change: ['Pulled the String', 'Hit with a changeup.'],
-  slider: ['Sweeper', 'Hit with a slider.'],
-  sinker: ['Worm Killer', 'Hit with a sinker.'],
-  restraint1: ['Self Control', 'Shake off the tempting pitch.'],
-  restraint5: ['Iron Will', 'Shake it off five times.'],
-  tempt: ['Fed the Beast', 'Throw the tempting pitch. You made it worse.'],
-  swish: ['Nothing But Net', 'Throw through the C.'],
-  sun: ['Sunburn', 'Hit the sun god.'],
-  word1: ['Wordsmith', 'Find a hidden word.'],
-  word5: ['Lexicographer', 'Find five hidden words.'],
-  bucket: ['Buckets', 'Score through the hoop.'],
-  note: ['Perfect Pitch', 'Play a note on the C.'],
-  miss10: ['Participation Trophy', 'Miss ten times.'],
-  hoarder: ['Hoarder', 'Have 50 balls on the field.'],
-  throws100: ['Arm Day', 'Throw 100 balls.'],
-  crate1: ['Unboxing', 'Open a crate.'],
-  legendary: ['Whale Watching', 'Pull a legendary.'],
-  level10: ['Double Digits', 'Reach level 10.'],
-};
-const TROPHY =
-  '<svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V17h3v3H8v-3h3v-2.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3V3zm0 4H6v1a2 2 0 0 0 1.2 1.8A5 5 0 0 1 7 8V7zm10 0v1c0 .6-.1 1.2-.2 1.8A2 2 0 0 0 18 8V7h-1z"/></svg>';
-const toastQ = [];
-let toastBusy = false;
-function unlock(id) {
-  if (!ACH[id] || profile.ach[id]) return;
-  profile.ach[id] = 1;
-  toastQ.push(id);
-  runToasts();
-  addXP(100);
-}
-function runToasts() {
-  if (toastBusy || !toastQ.length) return;
-  toastBusy = true;
-  const [name, desc] = ACH[toastQ.shift()];
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.innerHTML = `<div class="trophy">${TROPHY}</div><div class="tx"><div class="t1">Achievement unlocked</div><div class="t2"></div><div class="t3"></div></div><div class="g">G 10</div>`;
-  el.querySelector('.t2').textContent = name;
-  el.querySelector('.t3').textContent = desc + ' +100 XP';
-  $('toasts').appendChild(el);
-  sfx.achievement();
-  setTimeout(() => {
-    el.classList.add('out');
-    setTimeout(() => {
-      el.remove();
-      toastBusy = false;
-      runToasts();
-    }, 350);
-  }, 2600);
-}
-
-// Every game event feeds the machine.
-function aaa(name, d = {}) {
-  switch (name) {
-    case 'throw':
-      profile.throws++;
-      addXP(5);
-      unlock('throw1');
-      if (profile.throws >= 100) unlock('throws100');
-      if (balls.length >= 50) unlock('hoarder');
-      break;
-    case 'hit': {
-      addXP(25);
-      dmgNumber(d.contact, d.heater);
-      unlock('hit1');
-      if (d.heater) unlock('heater');
-      const a = { curveball: 'curve', changeup: 'change', slider: 'slider', sinker: 'sinker' }[d.pitch];
-      if (a) unlock(a);
-      break;
-    }
-    case 'shatter':
-      addXP(100);
-      unlock('shatter1');
-      killcam(d.L);
-      break;
-    case 'demolish':
-      addXP(500);
-      unlock('demolish1');
-      if (state.kc) {
-        state.kc.dur = Math.max(state.kc.dur, 2.2);
-        $('kc-label').textContent = 'FINAL BLOW';
-      }
-      break;
-    case 'rebuild':
-      unlock('rebuild1');
-      break;
-    case 'restraint':
-      profile.restraints++;
-      addXP(150);
-      unlock('restraint1');
-      if (profile.restraints >= 5) unlock('restraint5');
-      break;
-    case 'shake':
-      addXP(1);
-      break;
-    case 'tempt':
-      unlock('tempt');
-      break;
-    case 'swish':
-      addXP(75);
-      unlock('swish');
-      break;
-    case 'sun':
-      addXP(200);
-      unlock('sun');
-      break;
-    case 'word':
-      if (!profile.words.includes(d.w)) {
-        profile.words.push(d.w);
-        addXP(200);
-      }
-      unlock('word1');
-      if (profile.words.length >= 5) unlock('word5');
-      break;
-    case 'bucket':
-      addXP(50);
-      unlock('bucket');
-      break;
-    case 'miss':
-      profile.misses++;
-      addXP(1);
-      if (profile.misses >= 10) unlock('miss10');
-      break;
-    case 'note':
-      addXP(5);
-      unlock('note');
-      break;
-  }
-  saveProfile();
-}
-
-// --- modals ---
-const RENDER = {};
-function openModal(kind) {
-  sfx.ensure();
-  state.modal = kind;
-  state.charging = false;
-  document.body.classList.remove('charging');
-  $('modal').className = 'on ' + kind;
-  const p = $('panel');
-  p.innerHTML = '';
-  RENDER[kind](p);
-  p.querySelector('.x')?.addEventListener('click', closeModal);
-}
-function closeModal() {
-  if (crateSpin) return;
-  state.modal = null;
-  $('modal').className = '';
-}
-$('modal').addEventListener('pointerdown', (e) => {
-  if (e.target.id === 'modal') closeModal();
-});
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.modal) closeModal();
-});
-$('btn-pass').addEventListener('click', () => openModal('pass'));
-$('btn-crates').addEventListener('click', () => openModal('crates'));
-$('btn-gfx').addEventListener('click', () => openModal('gfx'));
-
-// Daily login: pops up every session.
-const LOGIN_REWARDS = [
-  ['1 Crate', 'crate', 1],
-  ['250 XP', 'xp', 250],
-  ['1 Crate', 'crate', 1],
-  ['500 XP', 'xp', 500],
-  ['2 Crates', 'crate', 2],
-  ['750 XP', 'xp', 750],
-  ['Legendary Crate', 'legendary', 1],
-];
-const dayKey = (d) => d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
-function loginInfo() {
-  const L = profile.login;
-  if (L.last === dayKey(new Date())) return { day: L.day, claimed: true };
-  return { day: L.last === dayKey(new Date(Date.now() - 864e5)) ? (L.day % 7) + 1 : 1, claimed: false };
-}
-RENDER.login = (p) => {
-  const { day, claimed } = loginInfo();
-  p.innerHTML = `<button class="x" aria-label="Close">&times;</button>
-    <div class="ph"><b>DAILY LOGIN REWARDS</b><span>Season 1: Reckoning · Day ${day} of 7</span></div>
-    <div class="days">${LOGIN_REWARDS.map(
-      ([label, kind], i) => `<div class="day ${i + 1 < day || (claimed && i + 1 === day) ? 'got' : i + 1 === day ? 'today' : ''}"><span>DAY ${i + 1}</span><div class="ico ${kind}"></div><em>${label}</em></div>`
-    ).join('')}</div>
-    <button class="cta" id="claim" ${claimed ? 'disabled' : ''}>${claimed ? 'Claimed. Come back tomorrow!' : 'CLAIM'}</button>
-    <div class="fine">Miss a day and your streak resets. We'll know.</div>`;
-  const btn = p.querySelector('#claim');
-  btn.onclick = () => {
-    sfx.ensure();
-    const [label, kind, n] = LOGIN_REWARDS[day - 1];
-    if (kind === 'xp') addXP(n);
-    else if (kind === 'crate') profile.crates += n;
-    else profile.legendary += n;
-    profile.login = { last: dayKey(new Date()), day };
-    sfx.coin();
-    unlock('login');
-    renderXP();
-    saveProfile();
-    btn.disabled = true;
-    btn.textContent = '+' + label + '!';
-    p.querySelector('.day.today')?.classList.replace('today', 'got');
-    setTimeout(closeModal, 900);
-  };
-};
-
-// Crates and the locker.
-const RARITY_W = [
-  ['common', 58],
-  ['rare', 28],
-  ['epic', 11],
-  ['legendary', 3],
-];
-function rollSkin(legendary) {
-  let rarity = 'legendary';
-  if (!legendary) {
-    let r = Math.random() * 100;
-    for (const [name, w] of RARITY_W) {
-      if ((r -= w) < 0) {
-        rarity = name;
-        break;
-      }
-    }
-  }
-  return pick(Object.keys(SKINS).filter((k) => k !== 'classic' && SKINS[k].rarity === rarity));
-}
-const cardHTML = (id, owned = true) => {
-  const s = SKINS[id];
-  return `<div class="card r-${s.rarity} ${owned ? '' : 'locked'} ${profile.equipped === id ? 'eq' : ''}" data-id="${id}"><i style="background:${owned ? s.sw : '#2a2d36'}"></i><b>${owned ? s.name : '???'}</b><span>${s.rarity}</span></div>`;
-};
-function equip(id) {
-  profile.equipped = id;
-  heldLooks.normal.children[0].material = SKINS[id].ball;
-  heldLooks.normal.children[1].material = SKINS[id].seam;
-  saveProfile();
-}
-let crateSpin = null;
-RENDER.crates = (p) => {
-  p.innerHTML = `<button class="x" aria-label="Close">&times;</button>
-    <div class="ph"><b>CRATES &amp; LOCKER</b><span>Ball skins only. No gameplay advantage. Probably.</span></div>
-    <div class="reel"><div class="strip" id="strip"></div><div class="pin"></div></div>
-    <div class="crate-row"><button class="cta" id="open-c"></button><button class="cta gold" id="open-l"></button><button class="ghost" id="skip" hidden>SKIP</button></div>
-    <div class="result" id="result">&nbsp;</div>
-    <div class="sub" id="locker-h"></div>
-    <div class="locker" id="locker"></div>
-    <div class="fine">Drop rates: Common 58% · Rare 28% · Epic 11% · Legendary 3%</div>`;
-  const strip = p.querySelector('#strip');
-  strip.innerHTML = Array.from({ length: 12 }, () => cardHTML(rollSkin(false))).join('');
-  const buttons = () => {
-    p.querySelector('#open-c').textContent = `OPEN CRATE · ${profile.crates}`;
-    p.querySelector('#open-l').textContent = `OPEN LEGENDARY · ${profile.legendary}`;
-    p.querySelector('#open-c').disabled = !profile.crates || !!crateSpin;
-    p.querySelector('#open-l').disabled = !profile.legendary || !!crateSpin;
-  };
-  const locker = () => {
-    const ids = Object.keys(SKINS);
-    p.querySelector('#locker-h').textContent = `LOCKER · ${profile.skins.length}/${ids.length} · tap a skin to equip`;
-    p.querySelector('#locker').innerHTML = ids.map((id) => cardHTML(id, profile.skins.includes(id))).join('');
-  };
-  p.querySelector('#locker').addEventListener('click', (e) => {
-    const c = e.target.closest('.card');
-    if (!c || c.classList.contains('locked')) return;
-    equip(c.dataset.id);
-    locker();
-  });
-  const open = (legendary) => {
-    if (crateSpin || (legendary ? profile.legendary < 1 : profile.crates < 1)) return;
-    if (legendary) profile.legendary--;
-    else profile.crates--;
-    renderXP();
-    saveProfile();
-    const win = rollSkin(legendary);
-    const ids = Array.from({ length: 40 }, (_, i) => (i === 34 ? win : rollSkin(false)));
-    strip.innerHTML = ids.map((id) => cardHTML(id)).join('');
-    strip.style.transition = 'none';
-    strip.style.transform = 'translateX(0)';
-    void strip.offsetWidth;
-    const cw = strip.children[1].offsetLeft - strip.children[0].offsetLeft;
-    const x = 34 * cw - (strip.parentElement.clientWidth / 2 - cw / 2) + rand(-cw * 0.3, cw * 0.3);
-    strip.style.transition = 'transform 4.2s cubic-bezier(.08,.62,.1,1)';
-    strip.style.transform = `translateX(${-x}px)`;
-    p.querySelector('#result').innerHTML = '&nbsp;';
-    const timers = [];
-    for (let i = 1; i <= 34; i++) timers.push(setTimeout(() => sfx.reelTick(), 4200 * (1 - Math.pow(1 - i / 34, 1 / 3.2))));
-    const reveal = () => {
-      if (!crateSpin) return;
-      timers.forEach(clearTimeout);
-      clearTimeout(crateSpin.done);
-      crateSpin = null;
-      strip.style.transition = 'none';
-      strip.style.transform = `translateX(${-x}px)`;
-      strip.children[34].classList.add('win');
-      const s = SKINS[win];
-      const dupe = profile.skins.includes(win);
-      const res = p.querySelector('#result');
-      res.className = 'result r-' + s.rarity;
-      res.textContent = dupe ? `${s.name} (${s.rarity}). Duplicate: +50 XP` : `${s.name}! ${s.rarity.toUpperCase()}. Equipped.`;
-      sfx.reveal(s.rarity);
-      if (dupe) addXP(50);
-      else {
-        profile.skins.push(win);
-        equip(win);
-      }
-      unlock('crate1');
-      if (s.rarity === 'legendary') unlock('legendary');
-      p.querySelector('#skip').hidden = true;
-      buttons();
-      locker();
-    };
-    crateSpin = { done: setTimeout(reveal, 4350) };
-    setTimeout(() => {
-      if (crateSpin) p.querySelector('#skip').hidden = false;
-    }, 1000);
-    p.querySelector('#skip').onclick = reveal;
-    buttons();
-  };
-  p.querySelector('#open-c').onclick = () => open(false);
-  p.querySelector('#open-l').onclick = () => open(true);
-  buttons();
-  locker();
-};
-
-// Battle pass: 100 tiers, and the premium track is greyed out forever.
-RENDER.pass = (p) => {
-  const lv = profile.level;
-  p.innerHTML = `<button class="x" aria-label="Close">&times;</button>
-    <div class="ph"><b>BATTLE PASS</b><span>Season 1: Reckoning · Tier ${lv}/100 · ${need(lv) - profile.xp} XP to next tier · Season ends in 23d 11h</span></div>
-    <div class="lanes"><span>FREE</span><span>PREMIUM</span></div>
-    <div class="bp-track" id="track">${Array.from({ length: 100 }, (_, i) => {
-      const t = i + 1;
-      const f = freeReward(t);
-      return `<div class="tier ${t <= lv ? 'done' : ''} ${t === lv ? 'cur' : ''}"><span class="tn">${t}</span><div class="rw free ${f.kind}">${f.label}</div><div class="rw prem"><i class="lock"></i>${PREMIUM[t % PREMIUM.length]}</div></div>`;
-    }).join('')}</div>
-    <button class="cta locked" id="prem">PREMIUM TRACK: LOCKED</button>`;
-  const track = p.querySelector('#track');
-  requestAnimationFrame(() => (track.scrollLeft = Math.max(0, track.children[lv - 1].offsetLeft - 120)));
-  const nope = (e) => popAt('Premium is locked. It is not for sale. This is a parody.', e.clientX, e.clientY - 20, 'good');
-  p.querySelector('#prem').onclick = nope;
-  track.addEventListener('click', (e) => e.target.closest('.prem') && nope(e));
-};
-
-// Graphics: a few of these do something.
-const PICKS = {
-  preset: ['Low', 'Medium', 'High', 'Ultra', 'Cinematic', 'Psycho'],
-  rt: ['Off', 'On', 'Psycho'],
-  up: ['Native', 'DLSS Quality', 'FSR Perf', 'Vibes'],
-};
-RENDER.gfx = (p) => {
-  const g = profile.gfx;
-  const pickRow = (label, key) => `<div class="srow"><label>${label}</label><div class="opts">${PICKS[key].map((o) => `<button class="${g[key] === o ? 'on' : ''}" data-k="${key}" data-v="${o}">${o}</button>`).join('')}</div></div>`;
-  const toggle = (label, key) => `<div class="srow"><label>${label}</label><div class="opts"><button class="${g[key] ? 'on' : ''}" data-t="${key}">${g[key] ? 'On' : 'Off'}</button></div></div>`;
-  const slider = (label, key, min, max, step) => `<div class="srow"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${g[key]}" data-s="${key}"></div>`;
-  p.innerHTML = `<button class="x" aria-label="Close">&times;</button>
-    <div class="ph"><b>GRAPHICS</b><span>Estimated VRAM usage: 23.4 GB / 8 GB</span></div>
-    <div class="set">
-      ${pickRow('Quality preset', 'preset')}${pickRow('Ray tracing', 'rt')}${pickRow('Upscaling', 'up')}
-      ${toggle('Bloom', 'bloom')}${toggle('Lens flare', 'flare')}
-      ${slider('Film grain', 'grain', 0, 1, 0.05)}${slider('Chromatic aberration', 'ca', 0, 1, 0.05)}${slider('Field of view', 'fov', -10, 25, 1)}
-      <div class="srow"><label>Motion blur</label><div class="note">Cinematic (always on)</div></div>
-      <div class="srow"><label>Hair physics</label><div class="note">N/A: no hair detected</div></div>
-    </div>
-    <button class="cta" id="apply">APPLY</button>`;
-  p.querySelector('.set').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.k) {
-      g[b.dataset.k] = b.dataset.v;
-      b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-    } else if (b.dataset.t) {
-      g[b.dataset.t] = !g[b.dataset.t];
-      b.classList.toggle('on', g[b.dataset.t]);
-      b.textContent = g[b.dataset.t] ? 'On' : 'Off';
-    }
-    saveProfile();
-  });
-  p.querySelector('.set').addEventListener('input', (e) => {
-    const k = e.target.dataset.s;
-    if (!k) return;
-    g[k] = Number(e.target.value);
-    if (k === 'fov') resize(false);
-    saveProfile();
-  });
-  p.querySelector('#apply').onclick = (e) => {
-    popAt('Settings applied. Some changes require a restart.', e.clientX, e.clientY - 30, 'good');
-    closeModal();
-  };
-};
-
-renderXP();
-setTimeout(() => openModal('login'), 700);
-setTimeout(() => unlock('open'), 1600);
-
 // ---------------------------------------------------------------------------
 // Frame update
 // ---------------------------------------------------------------------------
@@ -2745,14 +2060,7 @@ const restM = new THREE.Matrix4();
 const restQ = new THREE.Quaternion();
 const restTarget = new THREE.Vector3();
 
-function update(realDt) {
-  realDt = Math.min(realDt, 1 / 30);
-  updateKillcam(realDt);
-  simUpdate(realDt * state.timeScale);
-  updatePost(realDt);
-}
-
-function simUpdate(dt) {
+function update(dt) {
   dt = Math.min(dt, 1 / 30);
   if (state.frozen) return;
   state.t += dt;
@@ -2984,11 +2292,8 @@ function resize(snap) {
   renderer.setSize(w, h);
   const aspect = w / h;
   camera.aspect = aspect;
-  camera.fov = (aspect < 1 ? 62 : 50) + (profile.gfx.fov || 0);
-  state.baseFov = camera.fov;
+  camera.fov = aspect < 1 ? 62 : 50;
   camera.updateProjectionMatrix();
-  composer.setSize(w, h);
-  composer.setPixelRatio(renderer.getPixelRatio());
   const halfW = (wordWidth * state.wordScaleGoal) / 2 + (aspect < 1 ? 1.0 : 1.6);
   // keep the held ball on screen (and out of the way) on narrow phones
   const sx = Math.min(1, aspect * 0.9);
@@ -2999,7 +2304,6 @@ function resize(snap) {
   if (!framed || snap !== false) camBase.copy(camGoal);
   framed = true;
   camTarget.y = 2.3 + (state.wordScaleGoal - 1) * 1.6;
-  camTargetBase.copy(camTarget);
   camera.position.copy(camBase);
   camera.lookAt(camTarget);
 }
@@ -3012,7 +2316,7 @@ let last = performance.now();
 function loop(now) {
   update((now - last) / 1000);
   last = now;
-  composer.render();
+  renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
 
@@ -3023,12 +2327,8 @@ if (TEST) {
       for (let i = 0; i < n; i++) update(dt);
     },
     render() {
-      composer.render();
+      renderer.render(scene, camera);
     },
-    profile,
-    addXP: (n) => addXP(n),
-    openModal: (k) => openModal(k),
-    closeModal: () => closeModal(),
     throwAtLetter(i, power = 1, dy = 0, pitch) {
       if (pitch) state.call = pitch;
       const L = letters[i];

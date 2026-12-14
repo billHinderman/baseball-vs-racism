@@ -14,7 +14,6 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - ...and twelve more hidden words. No hints. Go find them.
 - Throw a ball cleanly through the hole in the C and it's basketball from then on: bouncy basketballs, swishes and bricks.
 - Balls are never removed. They pile up where they land.
-- It is now annoyingly AAA: XP for everything, inflated damage numbers and crits, level-ups, 27 achievements, a 100-tier battle pass with a locked premium track, loot crates of ball skins with a rarity reel, daily login rewards every session, a slow-mo killcam with letterboxing, and bloom, film grain, chromatic aberration and lens flares. The graphics menu only partly works, as is tradition. Nothing is for sale. Progress is saved in your browser.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.
 
 ## Run locally
