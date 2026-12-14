@@ -586,21 +586,6 @@ export class Sfx {
     if (rarity === 'legendary') this._noise({ t0: t, dur: 1.8, type: 'highpass', freq: 6000, gain: 0.2, attack: 0.05 });
   }
 
-  // LEX zips in: a bright little robot chirp.
-  lexChirp() {
-    if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._tone({ t0: t, freq: 900, freqEnd: 1800, dur: 0.12, type: 'square', gain: 0.05, attack: 0.005 });
-    this._tone({ t0: t + 0.1, freq: 1500, freqEnd: 2400, dur: 0.1, type: 'square', gain: 0.04, attack: 0.005 });
-  }
-
-  // LEX talking: one tiny beep per few letters.
-  lexBlip() {
-    if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._tone({ t0: t, freq: 600 + Math.random() * 700, dur: 0.04, type: 'square', gain: 0.025, attack: 0.002 });
-  }
-
   // A short, original ballpark-organ flourish for a full demolition.
   organ() {
     if (!this.ready) return;
