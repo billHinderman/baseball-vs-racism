@@ -8,7 +8,7 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
 - Every few calls the catcher offers the "racist pitch", promising 3× damage. Shake it off to score RESTRAINT. Throw it and it feeds the word instead: the word heals, grows and gets tougher, the crowd goes silent, the ball comes back and cracks your screen, and the game pauses on a short reflection.
 - Knock out letters to spell something else:
   - **RAM** (C-I-S gone): you throw balls of RAM sticks.
-  - **RA** (C-I-S-M gone): the sun god rises, in sunglasses, and it turns to day.
+  - **RA** (C-I-S-M gone): the sun god rises, in sunglasses, and it turns to day. Hit the sun with a full-power throw and a plague of locusts comes for you.
   - **CIS** (R-A-M gone): every pitch flies dead straight, with no break and no drop.
   - **R** (only R left): your ball is a letter R.
 - Throw a ball cleanly through the hole in the C and it's basketball from then on: bouncy basketballs, swishes and bricks.

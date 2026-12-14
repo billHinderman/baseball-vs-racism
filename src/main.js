@@ -741,6 +741,7 @@ function powerAt(t) {
 function aimPoint(ndc, out) {
   raycaster.setFromCamera(ndc, camera);
   const targets = letters.filter((l) => l.alive).map((l) => l.mesh);
+  if (sun.visible && state.sunT > 0.6) targets.push(sunBody);
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (hit) return out.copy(hit.point);
   aimPlane.constant = -(WORD_Z + 0.45);
@@ -1335,11 +1336,16 @@ function resume() {
 //   RAM -> your throws become balls of RAM sticks
 // ---------------------------------------------------------------------------
 const sun = new THREE.Group();
+const SUN_R = 6;
+const SUN_YELLOW = new THREE.Color(0xffd23a);
+const SUN_ANGRY = new THREE.Color(0xff4a1c);
+let sunBody, smile;
 const sunRays = new THREE.Group();
 {
   const R = 6;
   const flat = (color, extra = {}) => new THREE.MeshBasicMaterial({ color, fog: false, ...extra });
-  sun.add(new THREE.Mesh(new THREE.SphereGeometry(R, 40, 24), flat(0xffd23a)));
+  sunBody = new THREE.Mesh(new THREE.SphereGeometry(R, 40, 24), flat(0xffd23a));
+  sun.add(sunBody);
   const rayMat = flat(0xffad1f, { side: THREE.DoubleSide });
   for (let i = 0; i < 18; i++) {
     const a = (i / 18) * Math.PI * 2;
@@ -1380,7 +1386,7 @@ const sunRays = new THREE.Group();
   bar.position.set(0, 1.72, R + 0.05);
   sun.add(bar);
   const arc = Math.PI * 0.75;
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.24, 8, 32, arc), black);
+  smile = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.24, 8, 32, arc), black);
   smile.rotation.z = -Math.PI / 2 - arc / 2;
   smile.position.set(0, 0.2, R + 0.02);
   sun.add(smile);
@@ -1453,12 +1459,163 @@ function updateSun(dt) {
     sun.lookAt(camera.position);
     sunRays.rotation.z += dt * 0.5;
   }
+  state.sunAnger = Math.max(0, (state.sunAnger || 0) - dt / 9);
+  const angry = Math.min(1, state.sunAnger * 3);
+  sunBody.material.color.copy(SUN_YELLOW).lerp(SUN_ANGRY, angry);
+  const arc = Math.PI * 0.75;
+  if (angry > 0.5) {
+    smile.rotation.z = Math.PI / 2 - arc / 2; // frown
+    smile.position.y = -2.7;
+  } else {
+    smile.rotation.z = -Math.PI / 2 - arc / 2;
+    smile.position.y = 0.2;
+  }
   const u = skyMesh.material.uniforms;
   for (const n of ['top', 'mid', 'glow']) u[n].value.copy(NIGHT[n]).lerp(DAY[n], day);
   scene.fog.color.copy(NIGHT.fog).lerp(DAY.fog, day);
   stars.material.opacity = 0.7 * (1 - day);
   key.intensity = 2.6 + day * 1.1;
   hemi.intensity = 0.7 + day * 0.8;
+}
+
+// ---------------------------------------------------------------------------
+// Hit the sun god and a plague of locusts comes for you.
+// ---------------------------------------------------------------------------
+function checkSun(b) {
+  const d = b.pos.distanceTo(sun.position);
+  if (d > SUN_R + b.r) return;
+  const n = tmpV2.copy(b.pos).sub(sun.position).normalize();
+  b.pos.copy(sun.position).addScaledVector(n, SUN_R + b.r + 0.01);
+  const vn = b.vel.dot(n);
+  if (vn < 0) b.vel.addScaledVector(n, -1.4 * vn);
+  b.live = false; // it bounces off and falls; balls are never removed
+  if (state.plague) return;
+  state.sunAnger = 1;
+  sfx.sunHit();
+  pop('YOU HIT RA.', sun.position, 'dark');
+  setTimeout(startPlague, 700);
+}
+
+const LOCUSTS = 520;
+const locustBody = new THREE.InstancedMesh(
+  new THREE.CapsuleGeometry(0.055, 0.24, 3, 6).rotateX(Math.PI / 2),
+  new THREE.MeshStandardMaterial({ color: 0x5d5a22, roughness: 0.7 }),
+  LOCUSTS
+);
+const wingGeo = new THREE.PlaneGeometry(0.26, 0.09).rotateX(-Math.PI / 2).translate(0.13, 0.03, -0.02);
+const locustWings = new THREE.InstancedMesh(wingGeo, new THREE.MeshStandardMaterial({ color: 0xd8cfa0, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }), LOCUSTS * 2);
+for (const m of [locustBody, locustWings]) {
+  m.frustumCulled = false;
+  m.visible = false;
+  scene.add(m);
+}
+const bugs = Array.from({ length: LOCUSTS }, () => ({
+  p: new THREE.Vector3(),
+  v: new THREE.Vector3(),
+  off: new THREE.Vector3(),
+  delay: 0,
+  phase: rand(0, 6.28),
+  flap: rand(38, 55),
+}));
+const bugM = new THREE.Matrix4();
+const bugQ = new THREE.Quaternion();
+const bugS = new THREE.Vector3();
+const flapQ = new THREE.Quaternion();
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const desired = new THREE.Vector3();
+const goal = new THREE.Vector3();
+const BUG_SVG =
+  '<svg viewBox="0 0 64 40" width="64" height="40"><g fill="none" stroke="#2c2a12" stroke-width="2.2" stroke-linecap="round"><path d="M22 24 L11 8 L3 31"/><path d="M27 25 L21 37"/><path d="M35 25 L39 37"/><path d="M52 13 Q58 3 63 5"/><path d="M52 13 Q61 9 63 14"/></g><ellipse cx="31" cy="21" rx="20" ry="7" fill="#6f6a2c"/><ellipse cx="51" cy="16" rx="7" ry="6" fill="#5c5823"/><circle cx="54" cy="14" r="1.9" fill="#111"/><path d="M13 17 Q31 2 47 14 Q30 11 13 17Z" fill="rgba(225,215,165,.6)" stroke="#5c5823"/></svg>';
+
+function startPlague() {
+  state.plague = { t: 0, landed: 0, nextLand: 1.6 };
+  for (const b of bugs) {
+    b.p.copy(sun.position).add(tmpV.randomDirection().multiplyScalar(SUN_R * rand(0.6, 1)));
+    b.v.set(0, 0, 0);
+    b.off.set(rand(-2.2, 2.2), rand(-1.2, 1.2), -rand(1.3, 4.5));
+    b.delay = rand(0, 1.1);
+  }
+  locustBody.visible = locustWings.visible = true;
+  sfx.swarm(10);
+  crowd.excite(1.3, 6);
+  banner('LOCUSTS!', 'Never hit the sun god.', 3200);
+}
+
+function updatePlague(dt) {
+  const P = state.plague;
+  if (!P) return;
+  P.t += dt;
+  const leaving = P.t > 8;
+  camera.updateMatrixWorld(true);
+  for (let i = 0; i < LOCUSTS; i++) {
+    const b = bugs[i];
+    if (P.t < b.delay) {
+      bugM.makeScale(0, 0, 0);
+      locustBody.setMatrixAt(i, bugM);
+      locustWings.setMatrixAt(i * 2, bugM);
+      locustWings.setMatrixAt(i * 2 + 1, bugM);
+      continue;
+    }
+    // swarm around a point in front of the player's face; when leaving, scatter up and away
+    if (leaving) goal.copy(b.p).add(tmpV.set(Math.sin(b.phase) * 20, 30, -20));
+    else {
+      tmpV.copy(b.off);
+      tmpV.x += Math.sin(P.t * 3 + b.phase) * 0.35;
+      tmpV.y += Math.cos(P.t * 2.6 + b.phase) * 0.25;
+      goal.copy(camera.localToWorld(tmpV));
+    }
+    const far = b.p.distanceTo(camera.position);
+    const speed = far > 6 ? 46 : 9;
+    desired.copy(goal).sub(b.p).normalize().multiplyScalar(speed);
+    desired.x += rand(-6, 6);
+    desired.y += rand(-6, 6);
+    desired.z += rand(-6, 6);
+    b.v.lerp(desired, 1 - Math.exp(-(far > 6 ? 3 : 6) * dt));
+    b.p.addScaledVector(b.v, dt);
+    // far-off locusts are drawn larger so the swarm reads as a dark cloud
+    const sc = clamp(far / 9, 0.4, 5);
+    bugQ.setFromRotationMatrix(bugM.lookAt(b.p, tmpV2.copy(b.p).add(b.v), UP));
+    bugM.compose(b.p, bugQ, bugS.setScalar(sc));
+    locustBody.setMatrixAt(i, bugM);
+    const flap = Math.sin(P.t * b.flap + b.phase) * 0.9;
+    bugM.compose(b.p, tmpQ.copy(bugQ).multiply(flapQ.setFromAxisAngle(Z_AXIS, flap)), bugS.setScalar(sc));
+    locustWings.setMatrixAt(i * 2, bugM);
+    bugM.compose(b.p, tmpQ.copy(bugQ).multiply(flapQ.setFromAxisAngle(Z_AXIS, Math.PI - flap)), bugS.setScalar(sc));
+    locustWings.setMatrixAt(i * 2 + 1, bugM);
+  }
+  locustBody.instanceMatrix.needsUpdate = true;
+  locustWings.instanceMatrix.needsUpdate = true;
+
+  // they land on your screen and crawl around
+  if (!leaving && P.t > P.nextLand && P.landed < 70) {
+    P.nextLand = P.t + rand(0.03, 0.09);
+    P.landed++;
+    const el = document.createElement('div');
+    el.className = 'bug';
+    el.innerHTML = BUG_SVG;
+    el.style.left = rand(-2, 98) + 'vw';
+    el.style.top = rand(-2, 96) + 'vh';
+    el.style.setProperty('--r', rand(0, 360) + 'deg');
+    el.style.setProperty('--s', rand(0.8, 1.8));
+    el.style.animationDelay = '0s, ' + rand(0, 0.4) + 's';
+    $('bugs').appendChild(el);
+    sfx.tick();
+    state.shake = Math.max(state.shake, 0.03);
+  }
+  if (P.t > 1.6 && !leaving) state.shake = Math.max(state.shake, 0.02);
+  if (leaving && !P.left) {
+    P.left = true;
+    for (const el of $('bugs').children) {
+      el.style.setProperty('--dx', rand(-60, 60) + 'vw');
+      el.style.setProperty('--dy', -rand(40, 90) + 'vh');
+      el.classList.add('off');
+    }
+    setTimeout(() => ($('bugs').innerHTML = ''), 1400);
+  }
+  if (P.t > 11) {
+    state.plague = null;
+    locustBody.visible = locustWings.visible = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1536,6 +1693,7 @@ function update(dt) {
       b.pos.addScaledVector(b.vel, h);
       if (b.live && checkLetters(b)) continue;
       if (b.live) checkThroughC(b);
+      if (b.live && sun.visible && state.sunT > 0.6) checkSun(b);
       if (collideBox(b.pos, b.vel, R0, pedBox, b.kind === 'hoop' ? 0.7 : 0.4, 0.85)) {
         if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
         b.live = false;
@@ -1674,6 +1832,7 @@ function update(dt) {
 
   crowd.update(t, dt);
   updateSun(dt);
+  updatePlague(dt);
 
   // camera shake
   camBase.lerp(camGoal, 1 - Math.exp(-2 * dt));
@@ -1745,6 +1904,13 @@ if (TEST) {
       renderSign();
     },
     shakeOff,
+    throwAtSun(power = 1) {
+      state.heldAppear = 1;
+      throwBall(power, sun.position.clone());
+    },
+    get plague() {
+      return state.plague;
+    },
     throwThrough(i, power = 1) {
       const L = letters[i];
       state.heldAppear = 1;

@@ -283,6 +283,58 @@ export class Sfx {
     for (const hz of [233, 277, 349]) this._tone({ t0: t, freq: hz, dur: 1.1, type: 'square', gain: 0.07, attack: 0.01 });
   }
 
+  // You hit the sun god: a hollow bonk and an angry growl.
+  sunHit() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 520, freqEnd: 260, dur: 0.25, gain: 0.5 });
+    this._tone({ t0: t + 0.15, freq: 70, freqEnd: 55, dur: 1.2, type: 'sawtooth', gain: 0.22, attack: 0.2 });
+    this._tone({ t0: t + 0.15, freq: 74, freqEnd: 52, dur: 1.2, type: 'sawtooth', gain: 0.18, attack: 0.2 });
+  }
+
+  // The swarm: a cloud of buzzing wings that swells, holds, and moves off.
+  swarm(dur = 10) {
+    if (!this.ready) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.2;
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(0.0001, t);
+    bus.gain.exponentialRampToValueAtTime(0.55, t + 1.8);
+    bus.gain.setValueAtTime(0.55, t + dur - 3);
+    bus.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1100;
+    bp.Q.value = 0.6;
+    bp.connect(bus);
+    bus.connect(this.master);
+    for (let i = 0; i < 12; i++) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = rand(160, 300);
+      const g = ctx.createGain();
+      g.gain.value = 0.035;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = rand(14, 40);
+      const lg = ctx.createGain();
+      lg.gain.value = 0.03;
+      lfo.connect(lg).connect(g.gain);
+      o.connect(g).connect(bp);
+      o.start(t);
+      lfo.start(t);
+      o.stop(t + dur + 0.1);
+      lfo.stop(t + dur + 0.1);
+    }
+    this._noise({ t0: t, dur, freq: 3200, Q: 0.6, gain: 0.25, attack: 2, dest: bus });
+  }
+
+  // A locust landing on the screen.
+  tick() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t0: t, dur: 0.02, type: 'highpass', freq: 3000, gain: 0.07, attack: 0.001 });
+  }
+
   // A short, original ballpark-organ flourish for a full demolition.
   organ() {
     if (!this.ready) return;
