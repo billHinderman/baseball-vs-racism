@@ -13,6 +13,12 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **R** (only R left): your ball is a letter R.
   - ...and twelve more hidden words. No hints. Go find them.
 - Throw a ball cleanly through the hole in the C and it's basketball from then on: bouncy basketballs, swishes and bricks.
+- Every minute or so a random event runs for a short while (a countdown shows at the top):
+  - **Sandwich mode**: you throw sandwiches. They splat, and the pieces stay where they land. Each splat shows a line from a real sandwich wrapper.
+  - **Two sandwiches mode**: double-decker sandwiches at twice the size, for double damage.
+  - **Discount Francis**: a cardboard Francis stands by the plinth. Every letter is 50% off, so hits do double damage. Hit him and he falls over, then pops back up.
+  - **I love you mayor stingray**: Mayor Stingray loops over the field and the crowd loves him. Throw near him and he dodges, and they boo.
+  - **Wouter De Backer**: a guy named Wouter De Backer stands by the plinth, and his name takes over the plaque. He hates his name. Every hit shows it, and he gets angrier until he rips off his name tag and storms off.
 - Balls are never removed. They pile up where they land.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.
 

@@ -339,6 +339,7 @@ const crowd = { level: 0, hold: 0 };
     heads.setColorAt(i, col.set(pick(skins)));
   });
   scene.add(bodies, heads);
+  crowd.seats = seats;
   crowd.meshes = [bodies, heads];
   const dummy = new THREE.Object3D();
   crowd.update = (t, dt) => {
@@ -488,6 +489,7 @@ function tintLetter(L) {
 }
 
 // Plinth with a museum plaque.
+let plaqueTex, plaqueMat;
 const pedW = wordWidth + 1.3;
 const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PED_D / 2 - 0.12), new THREE.Vector3(pedW / 2 + 0.12, PED_H, WORD_Z + PED_D / 2 + 0.12));
 {
@@ -521,7 +523,7 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
   add(pedW + 0.24, 0.12, PED_D + 0.24, PED_H - 0.06);
   add(pedW + 0.3, 0.18, PED_D + 0.3, 0.09);
 
-  const plaqueTex = canvasTex(1024, 256, (ctx, w, h) => {
+  const plaqueTex0 = canvasTex(1024, 256, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
     g.addColorStop(0, '#8a6a2c');
     g.addColorStop(0.5, '#c9a352');
@@ -538,7 +540,9 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
     ctx.font = 'italic 40px Georgia, "Times New Roman", serif';
     ctx.fillText('Please throw baseballs.', w / 2, 196);
   });
-  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.9), new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.35, metalness: 0.6 }));
+  plaqueTex = plaqueTex0;
+  plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.35, metalness: 0.6 });
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.9), plaqueMat);
   plaque.position.set(0, PED_H * 0.48, WORD_Z + PED_D / 2 + 0.006);
   scene.add(plaque);
 }
@@ -592,12 +596,20 @@ const ramGeos = (() => {
 })();
 // What you're throwing right now. The word on the plinth decides first, then the court.
 function projectileKind() {
+  if (state.evt?.name === 'twosandwich') return 'sandwich2';
+  if (state.evt?.name === 'sandwich') return 'sandwich';
   if (state.word === 'R') return 'r';
   if (state.ram) return 'ram';
   if (state.hoops) return 'hoop';
   return 'normal';
 }
 function makeProjectile(kind) {
+  if (kind === 'sandwich') return makeSandwich(1);
+  if (kind === 'sandwich2') {
+    const g = makeSandwich(2);
+    g.scale.setScalar(2);
+    return g;
+  }
   return kind === 'r' ? makeR() : kind === 'ram' ? makeRam() : kind === 'hoop' ? makeHoop() : makeBall();
 }
 function makeRam() {
@@ -868,7 +880,7 @@ function throwBall(power, target) {
   // spin that matches the pitch: backspin, topspin, or sideways
   const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
   const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
-  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk, pitch: state.call, rest: false, kind, r: (kind === 'hoop' ? HOOP_R : BALL_R) * (cm ? CM_SCALE : 1), straight: state.straight, prevCz: Infinity, rc, prevY: origin.y, wasLive: true, didHit: false });
+  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk, pitch: state.call, rest: false, kind, r: ({ hoop: HOOP_R, sandwich: SANDWICH_R, sandwich2: SANDWICH_R * 2 }[kind] || BALL_R) * (cm ? CM_SCALE : 1), dmgMul: kind === 'sandwich2' ? 2 : 1, straight: state.straight, prevCz: Infinity, rc, prevY: origin.y, wasLive: true, didHit: false });
 
   sfx.whoosh(power * (P.speed / SPEED_MAX));
   onThrowWord(P, power, rc);
@@ -993,8 +1005,9 @@ function hitLetter(L, ball, lp) {
   stats.hits++;
   updateHud();
   if (state.word === 'C' && L.ch === 'C' && !ball.heater) return playC(L, local, contact);
-  onHitWord(L, L.hp - (ball.heater ? 2 : 1) <= 0);
-  const dmg = ball.heater ? 2 : 1;
+  const dmg = (ball.heater ? 2 : 1) * (ball.dmgMul || 1) * (evtIs('francis') ? 2 : 1);
+  onHitWord(L, L.hp - dmg <= 0);
+  if (evtIs('wouter')) angerWouter(0.17, contact.clone().add(tmpV2.set(0, 0.8, 0)));
   L.hp -= dmg;
   sfx.hit(ball.heater);
   spawnDust(contact, 7, 1);
@@ -1012,7 +1025,7 @@ function hitLetter(L, ball, lp) {
     spawnChips(L, contact, n, ball.heater ? 12 : 8);
     sfx.cheer(0.45, 1.6);
     crowd.excite(0.5, 0.6);
-    const label = { ram: pick(['+16 GB!', 'DDR5!', 'MORE RAM!']), r: 'R!', hoop: pick(['BRICK!', 'OFF THE RIM!', 'BOARDS!']) }[ball.kind];
+    const label = evtIs('wouter') ? ' ' : { ram: pick(['+16 GB!', 'DDR5!', 'MORE RAM!']), r: 'R!', hoop: pick(['BRICK!', 'OFF THE RIM!', 'BOARDS!']), sandwich: 'SPLAT!', sandwich2: 'SPLAT!' }[ball.kind];
     pop(label ? label : ball.heater ? (ball.pitch === 'fastball' ? 'HEATER!' : 'MAX POWER!') : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
   } else {
     shatterLetter(L, contact, ballVel);
@@ -2053,6 +2066,625 @@ function updateWords(dt) {
   } else spot.intensity = 0;
 }
 
+// ===========================================================================
+// Random events. Every so often one of five modes takes over for a little while.
+// ===========================================================================
+const EVENTS = {
+  sandwich: { title: 'SANDWICH MODE', sub: '', dur: 25 },
+  twosandwich: { title: 'TWO SANDWICHES MODE', sub: '', dur: 25 },
+  francis: { title: 'DISCOUNT FRANCIS', sub: 'Who knows.', dur: 22 },
+  mayor: { title: 'I LOVE YOU MAYOR STINGRAY', sub: 'We all love him.', dur: 22 },
+  wouter: { title: 'WOUTER DE BACKER', sub: 'He hates his name.', dur: 40 },
+};
+state.evt = null;
+state.evtNext = rand(30, 45);
+state.evtLast = null;
+const evtIs = (n) => state.evt?.name === n;
+
+function startEvent(name) {
+  if (state.evt) endEvent();
+  const E = EVENTS[name];
+  state.evt = { name, t: 0, dur: E.dur };
+  state.evtLast = name;
+  banner(E.title, E.sub, 2800);
+  $('evt-name').textContent = E.title;
+  $('evt').classList.add('on');
+  EVENT_FX[name].enter();
+  setHeldLook();
+}
+function endEvent() {
+  const e = state.evt;
+  if (!e) return;
+  state.evt = null;
+  EVENT_FX[e.name].exit();
+  $('evt').classList.remove('on');
+  state.evtNext = rand(40, 75);
+  setHeldLook();
+}
+function updateEvents(dt) {
+  if (state.frozen || state.busy) return;
+  const e = state.evt;
+  if (!e) {
+    state.evtNext -= dt;
+    if (state.evtNext <= 0) startEvent(pick(Object.keys(EVENTS).filter((n) => n !== state.evtLast)));
+  } else {
+    e.t += dt;
+    $('evt-time').textContent = Math.max(0, Math.ceil(e.dur - e.t));
+    if (e.t >= e.dur) endEvent();
+  }
+  for (const k in EVENT_FX) EVENT_FX[k].update?.(dt);
+}
+
+// --- Sandwich and Two Sandwiches: throw sandwiches that splat into pieces that stay ---
+const breadShape = new THREE.Shape();
+breadShape.moveTo(-0.2, -0.19);
+breadShape.lineTo(0.2, -0.19);
+breadShape.lineTo(0.2, 0.06);
+breadShape.bezierCurveTo(0.26, 0.2, 0.12, 0.25, 0, 0.23);
+breadShape.bezierCurveTo(-0.12, 0.25, -0.26, 0.2, -0.2, 0.06);
+breadShape.closePath();
+const breadGeo = new THREE.ExtrudeGeometry(breadShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2, curveSegments: 10 })
+  .rotateX(-Math.PI / 2)
+  .translate(0, -0.0225, 0.02);
+const breadMats = [new THREE.MeshStandardMaterial({ color: 0xf0d69a, roughness: 0.95 }), new THREE.MeshStandardMaterial({ color: 0xb06d2c, roughness: 0.8 })];
+const wavyDisc = (r, waves, amp) => {
+  const s = new THREE.Shape();
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const rr = r + Math.sin(a * waves) * amp;
+    i ? s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  return new THREE.ExtrudeGeometry(s, { depth: 0.01, bevelEnabled: false }).rotateX(-Math.PI / 2);
+};
+const lettuceGeo = wavyDisc(0.25, 14, 0.025);
+const hamGeo = wavyDisc(0.21, 7, 0.012);
+const cheeseGeo = new THREE.BoxGeometry(0.36, 0.014, 0.36);
+const tomatoGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.022, 20);
+const lettuceMat = new THREE.MeshStandardMaterial({ color: 0x6ab83f, roughness: 0.7 });
+const hamMat = new THREE.MeshStandardMaterial({ color: 0xe9919e, roughness: 0.6 });
+const cheeseMat = new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.5 });
+const tomatoMat = new THREE.MeshStandardMaterial({ color: 0xd93a2b, roughness: 0.4 });
+function makeSandwich(decks = 1) {
+  const g = new THREE.Group();
+  let y = 0;
+  const add = (geo, mat, h, rotY = 0, x = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y + h / 2, z);
+    m.rotation.y = rotY;
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  add(breadGeo, breadMats, 0.069);
+  y += 0.069;
+  for (let d = 0; d < decks; d++) {
+    add(cheeseGeo, cheeseMat, 0.014, Math.PI / 4);
+    y += 0.014;
+    add(hamGeo, hamMat, 0.01, rand(0, 6));
+    y += 0.01;
+    add(lettuceGeo, lettuceMat, 0.01, rand(0, 6));
+    y += 0.01;
+    add(tomatoGeo, tomatoMat, 0.022, 0, 0.08, 0.03);
+    add(tomatoGeo, tomatoMat, 0.022, 0, -0.08, -0.04);
+    y += 0.022;
+    add(breadGeo, breadMats, 0.069);
+    y += 0.069;
+  }
+  for (const m of g.children) m.position.y -= y / 2;
+  return g;
+}
+const SANDWICH_R = 0.22;
+for (const k of ['sandwich', 'sandwich2']) {
+  heldLooks[k] = makeProjectile(k);
+  heldLooks[k].scale.setScalar(k === 'sandwich2' ? 1.15 : 0.85);
+  heldLooks[k].traverse((o) => (o.castShadow = false));
+  heldLooks[k].visible = false;
+  held.add(heldLooks[k]);
+}
+// Lines from a real sandwich wrapper, popped on every splat.
+const WRAPPER_LINES = ['and friends to eat eggs said', 'festival egg said the life continue to', 'eat egg age of only the', 'reincarnation hopes the child to', 'eat 1sixty longevity'];
+function popWrap(text, worldPos) {
+  const v = tmpV.copy(worldPos).project(camera);
+  const el = document.createElement('div');
+  el.className = 'pop wrap';
+  el.textContent = text;
+  el.style.left = clamp(((v.x + 1) / 2) * window.innerWidth, 120, window.innerWidth - 120) + 'px';
+  el.style.top = clamp(((1 - v.y) / 2) * window.innerHeight, 80, window.innerHeight - 160) + 'px';
+  $('pops').appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+function splatSandwich(b) {
+  b.splatted = true;
+  b.rest = true;
+  b.mesh.visible = false;
+  b.mesh.updateMatrixWorld(true);
+  const big = b.kind === 'sandwich2';
+  const p = new THREE.Vector3(),
+    q = new THREE.Quaternion(),
+    s = new THREE.Vector3();
+  for (const child of b.mesh.children) {
+    child.matrixWorld.decompose(p, q, s);
+    const m = new THREE.Mesh(child.geometry, child.material);
+    m.position.copy(p);
+    m.quaternion.copy(q);
+    m.scale.copy(s);
+    m.castShadow = true;
+    scene.add(m);
+    if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+    const half = (child.geometry.boundingBox.max.y - child.geometry.boundingBox.min.y) / 2;
+    const vel = b.vel.clone().multiplyScalar(0.35).add(new THREE.Vector3(rand(-2.5, 2.5), rand(1.5, 4.5), rand(-2, 2)).multiplyScalar(big ? 1.5 : 1));
+    // the pieces stay where they land, like the balls
+    debris.push({ mesh: m, vel, ang: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(rand(3, 9)), r: Math.max(0.012, half * s.y), kind: 'food', sleeping: false });
+  }
+  spawnDust(b.pos, big ? 14 : 7, big ? 1.6 : 1, 0xfff1c8);
+  sfx.splat(big);
+  const at = b.pos.clone();
+  popWrap(pick(WRAPPER_LINES), at);
+  if (big) setTimeout(() => popWrap(pick(WRAPPER_LINES), at.add(tmpV2.set(0, 0.9, 0))), 280);
+}
+
+// --- Discount Francis: a cardboard cutout, and everything is 50% off ---
+const francis = new THREE.Group();
+francis.k = 0;
+francis.fall = 0;
+francis.fallT = 99;
+{
+  const tex = canvasTex(256, 512, (ctx) => {
+    const r = (x, y, w, h, c, rad = 10) => {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, rad);
+      ctx.fill();
+    };
+    ctx.lineJoin = 'round';
+    r(84, 466, 40, 30, '#2a2420', 8);
+    r(132, 466, 40, 30, '#2a2420', 8);
+    r(86, 296, 84, 176, '#c9b48a', 8);
+    ctx.fillStyle = '#a8946a';
+    ctx.fillRect(126, 310, 4, 160);
+    r(40, 162, 28, 140, '#2f8f8a', 12);
+    r(188, 162, 28, 140, '#2f8f8a', 12);
+    ctx.fillStyle = '#d9a27a';
+    ctx.beginPath();
+    ctx.arc(54, 312, 15, 0, 7);
+    ctx.arc(202, 312, 15, 0, 7);
+    ctx.fill();
+    r(62, 150, 132, 160, '#38a39d', 18);
+    ctx.fillStyle = '#2a7e79';
+    ctx.beginPath();
+    ctx.moveTo(108, 150);
+    ctx.lineTo(128, 182);
+    ctx.lineTo(148, 150);
+    ctx.fill();
+    ctx.fillStyle = '#d9a27a';
+    ctx.fillRect(114, 128, 28, 26);
+    ctx.beginPath();
+    ctx.arc(128, 96, 50, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = '#5a3a22';
+    ctx.beginPath();
+    ctx.arc(128, 84, 50, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(110, 98, 5, 0, 7);
+    ctx.arc(146, 98, 5, 0, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#7a3a2a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(128, 112, 16, 0.2, Math.PI - 0.2);
+    ctx.stroke();
+    r(140, 196, 46, 22, '#ffffff', 3);
+    ctx.fillStyle = '#111';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('FRANCIS', 163, 211);
+    ctx.fillStyle = '#ff7a1a';
+    ctx.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2,
+        rr = i % 2 ? 30 : 40;
+      ctx.lineTo(96 + Math.cos(a) * rr, 236 + Math.sin(a) * rr);
+    }
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillText('DISCOUNT', 96, 240);
+  });
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.2), new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95 }));
+  card.position.y = 1.1;
+  card.castShadow = true;
+  const strut = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.2, 0.02), new THREE.MeshStandardMaterial({ color: 0x8a6a40 }));
+  strut.position.set(0, 0.6, -0.25);
+  strut.rotation.x = -0.4;
+  francis.add(card, strut);
+  francis.visible = false;
+  scene.add(francis);
+}
+const tagTex = canvasTex(256, 128, (ctx, w, h) => {
+  ctx.fillStyle = '#d8232a';
+  ctx.beginPath();
+  ctx.moveTo(40, 8);
+  ctx.lineTo(w - 8, 8);
+  ctx.lineTo(w - 8, h - 8);
+  ctx.lineTo(40, h - 8);
+  ctx.lineTo(8, h / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(34, h / 2, 8, 0, 7);
+  ctx.fill();
+  ctx.font = 'bold 50px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('50% OFF', 148, 82);
+});
+const priceTags = [];
+const FRANCIS_X = 4.6,
+  FRANCIS_Z = WORD_Z + 3.2;
+
+// --- Mayor Stingray ---
+const mayor = new THREE.Group();
+mayor.k = 0;
+mayor.dodge = 0;
+let mayorBase;
+const mayorBody = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(0, 0.55);
+  s.quadraticCurveTo(0.45, 0.45, 0.95, -0.05);
+  s.quadraticCurveTo(0.45, -0.35, 0, -0.45);
+  s.quadraticCurveTo(-0.45, -0.35, -0.95, -0.05);
+  s.quadraticCurveTo(-0.45, 0.45, 0, 0.55);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 3, curveSegments: 16 }).rotateX(-Math.PI / 2).translate(0, -0.04, 0);
+  mayorBase = g.attributes.position.array.slice();
+  return g;
+})();
+{
+  const skin = new THREE.MeshStandardMaterial({ color: 0x7fa3b8, roughness: 0.6, emissive: 0x23343f, side: THREE.DoubleSide });
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.4 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.5 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xe2b23a, roughness: 0.3, metalness: 0.6 });
+  mayor.add(new THREE.Mesh(mayorBody, skin));
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), white);
+    eye.position.set(sx * 0.15, 0.09, -0.3);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), black);
+    pupil.position.set(sx * 0.15, 0.11, -0.36);
+    mayor.add(eye, pupil);
+  }
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.012, 6, 16, Math.PI), black);
+  smile.rotation.set(-Math.PI / 2 - 0.3, 0, Math.PI);
+  smile.position.set(0, 0.07, -0.42);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.004, 1.1, 8), skin);
+  tail.rotation.x = Math.PI / 2;
+  tail.position.set(0, 0, 0.98);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.025, 24), black);
+  brim.position.set(0, 0.11, -0.05);
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.24, 24), black);
+  crown.position.set(0, 0.24, -0.05);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.133, 0.133, 0.05, 24), red);
+  band.position.set(0, 0.15, -0.05);
+  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 1.25), red);
+  sash.rotation.y = 0.75;
+  sash.position.y = 0.085;
+  const medal = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.015, 16), gold);
+  medal.position.set(0.18, 0.1, 0.14);
+  mayor.add(smile, tail, brim, crown, band, sash, medal);
+  mayor.traverse((o) => (o.castShadow = true));
+  mayor.scale.setScalar(1.7);
+  mayor.visible = false;
+  scene.add(mayor);
+}
+const heartTex = canvasTex(64, 64, (ctx) => {
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.moveTo(32, 56);
+  ctx.bezierCurveTo(4, 36, 4, 10, 20, 10);
+  ctx.bezierCurveTo(28, 10, 32, 18, 32, 22);
+  ctx.bezierCurveTo(32, 18, 36, 10, 44, 10);
+  ctx.bezierCurveTo(60, 10, 60, 36, 32, 56);
+  ctx.fill();
+});
+const hearts = [];
+const mayorPos = new THREE.Vector3();
+const mayorQ = new THREE.Quaternion(),
+  mayorQ2 = new THREE.Quaternion(),
+  mayorQ3 = new THREE.Quaternion();
+const AX_X = new THREE.Vector3(1, 0, 0),
+  AX_Y = new THREE.Vector3(0, 1, 0),
+  AX_Z = new THREE.Vector3(0, 0, 1);
+const mayorPrev = new THREE.Vector3();
+
+// --- Wouter De Backer: a guy who hates his own name ---
+const wouter = new THREE.Group();
+wouter.k = 0;
+wouter.anger = 0;
+wouter.leaving = 0;
+const wouterFace = new THREE.MeshStandardMaterial({ color: 0xe0b48a, roughness: 0.7 });
+const WOUTER_SKIN = new THREE.Color(0xe0b48a);
+const WOUTER_RED = new THREE.Color(0xd8322a);
+const wouterArms = [];
+let wouterTag, wouterBrows;
+{
+  const shirt = new THREE.MeshStandardMaterial({ color: 0x5b6b8c, roughness: 0.8 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x2f2f36, roughness: 0.8 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1412 });
+  for (const sx of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.5, 4, 8), pants);
+    leg.position.set(sx * 0.12, 0.35, 0);
+    wouter.add(leg);
+    const arm = new THREE.Group();
+    arm.position.set(sx * 0.32, 1.18, 0);
+    const a = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.42, 4, 8), shirt);
+    a.position.y = -0.24;
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), wouterFace);
+    fist.position.y = -0.5;
+    arm.add(a, fist);
+    arm.userData.sx = sx;
+    wouterArms.push(arm);
+    wouter.add(arm);
+  }
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.42, 4, 12), shirt);
+  torso.position.y = 1.0;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 20, 16), wouterFace);
+  head.position.y = 1.62;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.205, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2.4), dark);
+  hair.position.y = 1.64;
+  wouter.add(torso, head, hair);
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), dark);
+    eye.position.set(sx * 0.07, 1.65, 0.18);
+    wouter.add(eye);
+  }
+  wouterBrows = [-1, 1].map((sx) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.02), dark);
+    b.position.set(sx * 0.075, 1.71, 0.185);
+    b.userData.sx = sx;
+    wouter.add(b);
+    return b;
+  });
+  const frown = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.01, 6, 12, Math.PI), dark);
+  frown.position.set(0, 1.53, 0.185);
+  wouter.add(frown);
+  const tagTx = canvasTex(256, 160, (ctx, w, h) => {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#d8232a';
+    ctx.fillRect(0, 0, w, 54);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.fillText('HELLO', w / 2, 38);
+    ctx.fillStyle = '#222';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillText('my name is', w / 2, 76);
+    ctx.font = 'bold 30px "Comic Sans MS", "Marker Felt", system-ui, sans-serif';
+    ctx.fillText('WOUTER', w / 2, 112);
+    ctx.fillText('DE BACKER', w / 2, 146);
+  });
+  wouterTag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.25), new THREE.MeshStandardMaterial({ map: tagTx, roughness: 0.8, side: THREE.DoubleSide }));
+  wouterTag.position.set(0.08, 1.12, 0.25);
+  wouter.add(wouterTag);
+  wouter.traverse((o) => (o.castShadow = true));
+  wouter.visible = false;
+  wouter.scale.setScalar(1.25);
+  scene.add(wouter);
+}
+const WOUTER_X = -4.8,
+  WOUTER_Z = WORD_Z + 3.0;
+const wouterPlaque = canvasTex(1024, 256, (ctx, w, h) => {
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#8a6a2c');
+  g.addColorStop(0.5, '#c9a352');
+  g.addColorStop(1, '#7a5a22');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(60,40,10,0.8)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#3a2808';
+  ctx.font = 'bold 96px Georgia, "Times New Roman", serif';
+  ctx.fillText('WOUTER DE BACKER', w / 2, 160);
+});
+function angerWouter(amount, at) {
+  if (!evtIs('wouter') || wouter.leaving) return;
+  wouter.anger = Math.min(1, wouter.anger + amount);
+  wouter.jolt = 1;
+  sfx.grumble(wouter.anger);
+  if (at) pop('WOUTER DE BACKER', at, 'big');
+}
+
+const EVENT_FX = {
+  sandwich: { enter() {}, exit() {} },
+  twosandwich: { enter() {}, exit() {} },
+  francis: {
+    enter() {
+      francis.visible = true;
+      francis.k = 0;
+      francis.fallT = 99;
+      sfx.chime();
+      for (const L of letters) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTex, transparent: true }));
+        sp.scale.set(0.9, 0.45, 1);
+        sp.position.set(L.size.x * 0.3, L.size.y * 0.42, L.front + 0.1);
+        L.mesh.add(sp);
+        priceTags.push(sp);
+      }
+    },
+    exit() {
+      for (const sp of priceTags) {
+        sp.parent?.remove(sp);
+        sp.material.dispose();
+      }
+      priceTags.length = 0;
+    },
+    update(dt) {
+      francis.k = clamp(francis.k + (evtIs('francis') ? dt / 0.8 : -dt / 0.8), 0, 1);
+      francis.visible = francis.k > 0;
+      if (!francis.visible) return;
+      francis.position.set(FRANCIS_X + (1 - easeOut(francis.k)) * 12, 0, FRANCIS_Z);
+      francis.rotation.y = -0.35;
+      // knocked flat, then springs back up
+      francis.fallT += dt;
+      const f = francis.fallT < 0.35 ? easeOutBounce(francis.fallT / 0.35) : francis.fallT < 1.8 ? 1 : 1 - easeOut(clamp((francis.fallT - 1.8) / 0.4, 0, 1));
+      francis.rotation.x = -f * (Math.PI / 2 - 0.05);
+    },
+  },
+  mayor: {
+    enter() {
+      mayor.visible = true;
+      mayor.k = 0;
+      mayor.t0 = state.t;
+      crowd.excite(1.3, EVENTS.mayor.dur);
+      sfx.cheer(1.4, 3.5);
+      sfx.organ();
+    },
+    exit() {},
+    update(dt) {
+      mayor.k = clamp(mayor.k + (evtIs('mayor') ? dt / 2 : -dt / 1.5), 0, 1);
+      mayor.visible = mayor.k > 0;
+      if (!mayor.visible) return;
+      const t = state.t - (mayor.t0 || 0);
+      mayor.dodge = Math.max(0, mayor.dodge - dt * 0.8);
+      const loop = tmpV.set(Math.sin(t * 0.6) * 4.6, 4.7 + Math.sin(t * 1.2) * 0.45 + mayor.dodge * 2.5, WORD_Z + 3 + Math.cos(t * 0.6) * 1.4);
+      const away = tmpV2.set(0, 22, WORD_Z - 40);
+      mayorPrev.copy(mayorPos);
+      mayorPos.lerpVectors(away, loop, easeInOut(mayor.k));
+      mayor.position.copy(mayorPos);
+      const vel = tmpV.copy(mayorPos).sub(mayorPrev);
+      if (vel.lengthSq() > 1e-8) mayor.heading = Math.atan2(-vel.x, -vel.z);
+      // heading, a bank into the turn, and a tilt so his back faces the pitcher
+      mayorQ.setFromAxisAngle(AX_X, 0.6).multiply(mayorQ2.setFromAxisAngle(AX_Y, mayor.heading || 0)).multiply(mayorQ3.setFromAxisAngle(AX_Z, Math.sin(t * 0.6) * 0.4));
+      mayor.quaternion.copy(mayorQ);
+      // flap
+      const pos = mayorBody.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = mayorBase[i * 3];
+        const ax = Math.abs(x);
+        pos.array[i * 3 + 1] = mayorBase[i * 3 + 1] + Math.sin(t * 5 - ax * 1.6) * 0.14 * Math.pow(ax, 1.4);
+      }
+      pos.needsUpdate = true;
+      mayorBody.computeVertexNormals();
+      // the crowd loves him
+      if (evtIs('mayor')) {
+        state.heartT = (state.heartT || 0) + dt;
+        while (state.heartT > 0.07 && hearts.length < 160) {
+          state.heartT -= 0.07;
+          const s = pick(crowd.seats);
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, color: pick([0xff4d8d, 0xff2b5b, 0xff8fb8]), transparent: true, depthWrite: false }));
+          sp.position.set(s.x, s.y + 1.2, s.z);
+          sp.scale.setScalar(0.5);
+          scene.add(sp);
+          hearts.push({ sp, life: 0, vy: rand(1.2, 2.2) });
+        }
+        state.cheerT = (state.cheerT || 0) + dt;
+        if (state.cheerT > 4) {
+          state.cheerT = 0;
+          sfx.cheer(0.9, 2.5);
+        }
+      }
+    },
+  },
+  wouter: {
+    enter() {
+      wouter.visible = true;
+      wouter.k = 0;
+      wouter.anger = 0;
+      wouter.leaving = 0;
+      wouterTag.visible = true;
+      plaqueMat.map = wouterPlaque;
+      sfx.grumble(0.2);
+    },
+    exit() {
+      plaqueMat.map = plaqueTex;
+      if (!wouter.leaving) wouter.leaving = 0.001;
+    },
+    update(dt) {
+      if (!wouter.visible) return;
+      wouter.k = Math.min(1, wouter.k + dt / 1.2);
+      const t = state.t;
+      if (evtIs('wouter') && !wouter.leaving) wouter.anger = Math.min(1, wouter.anger + dt * 0.012);
+      const A = wouter.anger;
+      wouter.jolt = Math.max(0, (wouter.jolt || 0) - dt * 3);
+      wouterFace.color.copy(WOUTER_SKIN).lerp(WOUTER_RED, A);
+      wouterFace.emissive.setRGB(A * 0.25, 0, 0);
+      for (const b of wouterBrows) b.rotation.z = b.userData.sx * (0.25 + A * 0.4);
+      for (const arm of wouterArms) arm.rotation.z = arm.userData.sx * (0.2 + A * 1.9) + Math.sin(t * (8 + A * 14) + arm.userData.sx) * A * 0.5;
+      // he rips off the tag and storms off
+      if (A >= 1 && !wouter.leaving && evtIs('wouter')) {
+        wouter.leaving = 0.001;
+        wouterTag.updateMatrixWorld(true);
+        const p = wouterTag.getWorldPosition(new THREE.Vector3());
+        const m = new THREE.Mesh(wouterTag.geometry, wouterTag.material);
+        m.position.copy(p);
+        m.castShadow = true;
+        scene.add(m);
+        debris.push({ mesh: m, vel: new THREE.Vector3(rand(-1, 1), 3.5, rand(0.5, 2)), ang: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(8), r: 0.02, kind: 'food', sleeping: false });
+        wouterTag.visible = false;
+        sfx.grumble(1);
+        setTimeout(() => evtIs('wouter') && endEvent(), 2500);
+      }
+      let x = WOUTER_X + (1 - easeOut(wouter.k)) * -10;
+      if (wouter.leaving) {
+        wouter.leaving += dt;
+        x = WOUTER_X - easeInOut(Math.min(wouter.leaving / 2.5, 1)) * 12;
+        wouter.rotation.y = -Math.PI / 2;
+        if (wouter.leaving > 2.5) wouter.visible = false;
+      } else wouter.rotation.y = 0.3 + Math.sin(t * 1.3) * 0.2 * A;
+      const stomp = Math.abs(Math.sin(t * (wouter.leaving ? 9 : 3 + A * 6))) * (0.05 + A * 0.12);
+      wouter.position.set(x + Math.sin(t * 40) * wouter.jolt * 0.06, stomp, WOUTER_Z);
+      if (A > 0.15 && Math.random() < dt * A * 10) spawnDust(wouter.localToWorld(tmpV.set(rand(-0.1, 0.1), 1.88, 0)), 1, 0.7, 0xffffff);
+    },
+  },
+};
+function updateHearts(dt) {
+  for (let i = hearts.length - 1; i >= 0; i--) {
+    const h = hearts[i];
+    h.life += dt;
+    h.sp.position.y += h.vy * dt;
+    h.sp.position.x += Math.sin(h.life * 3 + i) * dt * 0.3;
+    h.sp.material.opacity = 1 - h.life / 2.2;
+    if (h.life > 2.2) {
+      scene.remove(h.sp);
+      h.sp.material.dispose();
+      hearts.splice(i, 1);
+    }
+  }
+}
+// balls vs. the event characters
+const dodgeV = new THREE.Vector3();
+function eventCollide(b) {
+  if (francis.visible && francis.k > 0.95 && francis.fallT > 2.2) {
+    const dx = b.pos.x - francis.position.x,
+      dz = b.pos.z - francis.position.z;
+    if (Math.abs(dx) < 0.55 + b.r && Math.abs(dz) < 0.12 + b.r && b.pos.y < 2.2) {
+      francis.fallT = 0;
+      b.vel.z = Math.abs(b.vel.z) * 0.4;
+      b.vel.x *= 0.5;
+      b.live = false;
+      b.didHit = true;
+      sfx.bounce(8);
+    }
+  }
+  if (mayor.visible && evtIs('mayor') && b.live && !b.booed && b.pos.distanceTo(mayorPos) < 2.6) {
+    b.booed = true;
+    mayor.dodge = 1;
+    crowd.level = 0;
+    crowd.hold = 0;
+    sfx.boo();
+    pop('BOO!', dodgeV.copy(mayorPos).add(tmpV2.set(0, 1.5, 0)), 'big');
+  }
+  if (wouter.visible && !wouter.leaving && b.live && b.pos.distanceTo(tmpV2.set(wouter.position.x, 1.0, wouter.position.z)) < 0.55 + b.r) {
+    b.vel.multiplyScalar(-0.3);
+    b.live = false;
+    b.didHit = true;
+    angerWouter(0.25, null);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Frame update
 // ---------------------------------------------------------------------------
@@ -2134,6 +2766,7 @@ function update(dt) {
       if (b.live) checkThroughC(b);
       if (b.live && sun.visible && state.sunT > 0.6) checkSun(b);
       if (hoop.ready) hoopCollide(b);
+      if (state.evt || francis.visible || wouter.visible) eventCollide(b);
       if (collideBox(b.pos, b.vel, R0, pedBox, b.kind === 'hoop' ? 0.7 : 0.4, 0.85)) {
         if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
         b.live = false;
@@ -2171,6 +2804,10 @@ function update(dt) {
       }
     }
     b.mesh.position.copy(b.pos);
+    if ((b.kind === 'sandwich' || b.kind === 'sandwich2') && !b.live && !b.splatted) {
+      splatSandwich(b);
+      continue;
+    }
     if (b.wasLive && !b.live && !b.didHit) onMissWord(b);
     b.wasLive = b.live;
     const sp = Math.hypot(b.vel.x, b.vel.z);
@@ -2276,6 +2913,8 @@ function update(dt) {
   updateSun(dt);
   updatePlague(dt);
   updateWords(dt);
+  updateEvents(dt);
+  updateHearts(dt);
 
   // camera shake
   camBase.lerp(camGoal, 1 - Math.exp(-2 * dt));
@@ -2379,6 +3018,13 @@ if (TEST) {
     get plague() {
       return state.plague;
     },
+    startEvent: (n) => startEvent(n),
+    endEvent: () => endEvent(),
+    get evt() {
+      return state.evt;
+    },
+    wouter: () => wouter,
+    mayorPos: () => mayorPos,
     throwThrough(i, power = 1) {
       const L = letters[i];
       state.heldAppear = 1;

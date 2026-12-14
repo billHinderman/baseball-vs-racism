@@ -530,6 +530,46 @@ export class Sfx {
     this._noise({ t0: t, dur: 0.02, type: 'highpass', freq: 3000, gain: 0.07, attack: 0.001 });
   }
 
+  // A sandwich hits something.
+  splat(big) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const g = big ? 1 : 0.7;
+    this._noise({ t0: t, dur: 0.25, type: 'lowpass', freq: 1400, freqEnd: 300, gain: 0.7 * g, attack: 0.003 });
+    this._tone({ t0: t, freq: 180, freqEnd: 70, dur: 0.22, gain: 0.5 * g });
+    for (let i = 0; i < (big ? 8 : 4); i++) this._noise({ t0: t + rand(0.02, 0.2), dur: rand(0.03, 0.08), freq: rand(400, 1400), Q: 4, gain: rand(0.1, 0.25), attack: 0.002 });
+  }
+
+  // Discount Francis arrives: a store-intercom chime.
+  chime() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    [659.25, 523.25, 392, 523.25].forEach((f, i) => this._tone({ t0: t + i * 0.32, freq: f, dur: 0.6, type: 'triangle', gain: 0.12, attack: 0.01 }));
+  }
+
+  // The crowd boos (you threw at the mayor).
+  boo() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (const [f, g] of [
+      [260, 0.5],
+      [520, 0.3],
+      [780, 0.12],
+    ])
+      this._noise({ t0: t, dur: 1.8, freq: f, freqEnd: f * 0.8, Q: 3, gain: g, attack: 0.25, pink: true, dest: this.crowdBus });
+  }
+
+  // Wouter grumbles; angrier means lower and longer.
+  grumble(anger = 0.5) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const n = 2 + Math.round(anger * 4);
+    for (let i = 0; i < n; i++) {
+      const f = rand(95, 140) * (1 - anger * 0.3);
+      this._tone({ t0: t + i * 0.09, freq: f, freqEnd: f * 0.8, dur: 0.12, type: 'sawtooth', gain: 0.08 + anger * 0.06, attack: 0.01 });
+    }
+  }
+
   // A short, original ballpark-organ flourish for a full demolition.
   organ() {
     if (!this.ready) return;

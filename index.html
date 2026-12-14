@@ -133,6 +133,12 @@
     .lbl { font-size: 8px; letter-spacing: .06em; }
     .board-title { font-size: 9px; }
   }
+
+  #evt { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); display: none; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: rgba(10,14,24,.82); border: 2px solid #ffd23a; color: #fff; font: 900 13px/1 system-ui, sans-serif; letter-spacing: .06em; white-space: nowrap; }
+  #evt.on { display: flex; animation: fadeIn .3s; }
+  #evt b { min-width: 22px; padding: 3px 6px; border-radius: 6px; background: #ffd23a; color: #241400; text-align: center; }
+  .pop.wrap { font: 600 20px/1.25 "Times New Roman", Times, serif; color: #1c1c1c; -webkit-text-stroke: 0; text-shadow: none; background: #f2efe8; padding: 6px 14px; border-radius: 3px; box-shadow: 0 6px 18px rgba(0,0,0,.4); animation: popUp 2.6s ease-out forwards; font-style: normal; }
+  @media (max-width: 520px) { #evt { top: 96px; font-size: 11px; } .pop.wrap { font-size: 16px; white-space: normal; max-width: 70vw; text-align: center; } }
 </style>
 </head>
 <body>
@@ -160,6 +166,7 @@
     <div class="hint"><b>Hold</b> to wind up · <b>release</b> to throw<span class="desk"> · <b>right-click</b> or <b>S</b> to shake off</span></div>
   </div>
   <div id="pops"></div>
+  <div id="evt"><span id="evt-name"></span><b id="evt-time"></b></div>
 </div>
 <div id="frost"></div>
 <div id="crt"></div>
