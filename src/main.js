@@ -59,6 +59,7 @@ state.timeScale = 1;
 // AAA progression is saved in this browser only (per viewer, may be missing).
 const SAVE_KEY = 'bvr-aaa-v1';
 const PROFILE_DEFAULTS = {
+  codex: [], codexRead: [],
   xp: 0, level: 1, crates: 1, legendary: 0, skins: ['classic'], equipped: 'classic', ach: {}, words: [],
   throws: 0, misses: 0, restraints: 0, login: { last: null, day: 0 },
   gfx: { bloom: true, flare: true, grain: 0.55, ca: 0.6, fov: 0, preset: 'Ultra', rt: 'Psycho', up: 'Vibes' },
@@ -911,6 +912,7 @@ function newCall(allowTempt = true) {
     state.call = 'racist';
     state.callsSinceOffer = 0;
     sfx.tempt();
+    snark('offer', 0.7);
   } else {
     let next;
     do next = pick(NORMAL_PITCHES);
@@ -1663,6 +1665,7 @@ function startPlague() {
   }
   locustBody.visible = locustWings.visible = true;
   sfx.swarm(10);
+  setTimeout(() => snark('plague'), 1800);
   crowd.excite(1.3, 6);
   banner('LOCUSTS!', 'Never hit the sun god.', 3200);
 }
@@ -2255,6 +2258,7 @@ function killcam(L, dur = 1.25) {
   }
   state.kc = { t: 0, dur, target };
   $('kc-label').textContent = 'KILLCAM';
+  setTimeout(() => snark('killcam', 0.25), 300);
   document.body.classList.add('killcam');
   sfx.killcam();
   sfx.muffle(true);
@@ -2336,6 +2340,10 @@ function levelUp(lv) {
   el.classList.add('go');
   sfx.levelUp();
   if (lv >= 10) unlock('level10');
+  lexUnlock('foster');
+  if (lv >= 5) lexUnlock('frank');
+  if (lv >= 7) lexUnlock('oneil');
+  snark('levelup', 0.3);
 }
 
 // --- achievements ---
@@ -2375,21 +2383,25 @@ let toastBusy = false;
 function unlock(id) {
   if (!ACH[id] || profile.ach[id]) return;
   profile.ach[id] = 1;
-  toastQ.push(id);
+  toastQ.push({ t1: 'Achievement unlocked', t2: ACH[id][0], t3: ACH[id][1] + ' +100 XP', g: 'G 10', icon: TROPHY, cls: '' });
   runToasts();
   addXP(100);
+  snark('ach', 0.2);
 }
 function runToasts() {
   if (toastBusy || !toastQ.length) return;
   toastBusy = true;
-  const [name, desc] = ACH[toastQ.shift()];
+  const T = toastQ.shift();
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.innerHTML = `<div class="trophy">${TROPHY}</div><div class="tx"><div class="t1">Achievement unlocked</div><div class="t2"></div><div class="t3"></div></div><div class="g">G 10</div>`;
-  el.querySelector('.t2').textContent = name;
-  el.querySelector('.t3').textContent = desc + ' +100 XP';
+  el.className = 'toast ' + T.cls;
+  el.innerHTML = `<div class="trophy">${T.icon}</div><div class="tx"><div class="t1"></div><div class="t2"></div><div class="t3"></div></div><div class="g"></div>`;
+  el.querySelector('.t1').textContent = T.t1;
+  el.querySelector('.t2').textContent = T.t2;
+  el.querySelector('.t3').textContent = T.t3;
+  el.querySelector('.g').textContent = T.g;
   $('toasts').appendChild(el);
-  sfx.achievement();
+  if (T.cls === 'codex') sfx.lexChirp();
+  else sfx.achievement();
   setTimeout(() => {
     el.classList.add('out');
     setTimeout(() => {
@@ -2402,6 +2414,7 @@ function runToasts() {
 
 // Every game event feeds the machine.
 function aaa(name, d = {}) {
+  banter(name, d);
   switch (name) {
     case 'throw':
       profile.throws++;
@@ -2491,6 +2504,7 @@ function openModal(kind) {
   const p = $('panel');
   p.innerHTML = '';
   RENDER[kind](p);
+  if (kind === 'login' || kind === 'gfx' || kind === 'pass') snark(kind, 0.85);
   p.querySelector('.x')?.addEventListener('click', closeModal);
 }
 function closeModal() {
@@ -2644,6 +2658,8 @@ RENDER.crates = (p) => {
       res.className = 'result r-' + s.rarity;
       res.textContent = dupe ? `${s.name} (${s.rarity}). Duplicate: +50 XP` : `${s.name}! ${s.rarity.toUpperCase()}. Equipped.`;
       sfx.reveal(s.rarity);
+      lexUnlock('stone');
+      setTimeout(() => snark(s.rarity === 'legendary' ? 'legendary' : s.rarity === 'common' ? 'common' : 'shiny', 0.85), 400);
       if (dupe) addXP(50);
       else {
         profile.skins.push(win);
@@ -2734,9 +2750,421 @@ RENDER.gfx = (p) => {
   };
 };
 
+// ===========================================================================
+// LEX, your Codex Companion: a hovering drone that interrupts with lore.
+// The lore is real baseball integration history, delivered with far too much drama.
+// Facts checked against SABR, the National Baseball Hall of Fame, MLB.com and others.
+// ===========================================================================
+const CODEX = [
+  {
+    id: 'walker', year: 1884, title: 'Fleet Walker',
+    lex: 'BEHOLD! In the age of 1884, a catcher named Moses Fleetwood Walker strode onto a major league field for Toledo. The first openly Black major leaguer in all the land!',
+    record: 'Moses Fleetwood "Fleet" Walker debuted for the Toledo Blue Stockings of the American Association on May 1, 1884, and played 42 games that season. SABR research suggests William Edward White played one game in 1879 while passing as white, which makes Walker the first openly Black major leaguer.',
+  },
+  {
+    id: 'colorline', year: 1887, title: 'The Color Line',
+    lex: 'Yet DARKNESS FELL. An unwritten pact kept Black players out of the majors for six decades. No rule was ever written down. Nobody needed one. Ominous!',
+    record: 'After Walker, no openly Black player appeared in the American or National League until 1947. There was no official rule; owners kept the majors white through an informal understanding often called the "gentlemen\'s agreement."',
+  },
+  {
+    id: 'foster', year: 1920, title: "Rube Foster's League",
+    lex: 'Then came Rube Foster, who walked into a Kansas City YMCA already HOLDING THE CHARTER. If they will not let you in... build your OWN league!',
+    record: 'On February 13, 1920, Rube Foster and other team owners founded the Negro National League at the Paseo YMCA in Kansas City. Foster arrived with the league charter already drawn up, and he insisted on Black ownership of its clubs.',
+  },
+  {
+    id: 'manley', year: 1935, title: 'Effa Manley',
+    lex: 'Hark! Effa Manley! Co-owner of the Newark Eagles, champion of 1946, civil rights activist, and the first woman EVER elected to the Hall of Fame!',
+    record: 'Effa Manley co-owned the Newark Eagles with her husband Abe from 1935 to 1948, and the Eagles won the 1946 Negro World Series. She was active in civil rights causes and later lobbied for Negro Leaguers to reach Cooperstown. In 2006 she became the first woman elected to the National Baseball Hall of Fame.',
+  },
+  {
+    id: 'guts', year: 1945, title: 'Guts Enough',
+    lex: 'You RESISTED! So did Jackie Robinson. Branch Rickey said he needed a ballplayer "with guts enough not to fight back." Restraint, as a WEAPON. Chills. Actual chills. I am a drone.',
+    record: 'When Dodgers president Branch Rickey recruited Jackie Robinson in August 1945, he warned him of the abuse ahead. Robinson asked whether Rickey wanted a player afraid to fight back; Rickey said he wanted one with the guts not to. Robinson agreed, and after his first seasons he spoke out freely.',
+  },
+  {
+    id: 'robinson', year: 1947, title: 'No. 42',
+    lex: 'APRIL 15, 1947! EBBETS FIELD! Jackie Robinson takes first base for Brooklyn and the color line SHATTERS, much like that letter you just shattered!',
+    record: 'Jackie Robinson debuted for the Brooklyn Dodgers on April 15, 1947, at Ebbets Field. Fifty years later, MLB retired his No. 42 across every team, and since 2004 every April 15 has been Jackie Robinson Day.',
+  },
+  {
+    id: 'doby', year: 1947, title: 'Larry Doby',
+    lex: 'Eleven weeks after Robinson, Larry Doby integrated the American League! Remember him! Few do! That is what the Codex is FOR!',
+    record: 'Larry Doby debuted for Cleveland on July 5, 1947, the first Black player in the American League. Cleveland had bought his contract from the Newark Eagles days earlier. He faced the same hostility as Robinson with far less recognition.',
+  },
+  {
+    id: 'paige', year: 1948, title: 'Satchel Paige',
+    lex: 'A HEATER! The legendary Satchel Paige threw heat for decades in the Negro Leagues before the majors let him in, at forty-two, the oldest rookie EVER. Then he won a World Series!',
+    record: 'Satchel Paige debuted for Cleveland on July 9, 1948, at 42, the oldest debut in AL or NL history. He went 6-1 with a 2.48 ERA, and Cleveland won the World Series. In 1965, at 59, he threw three scoreless innings for the Kansas City A\'s.',
+  },
+  {
+    id: 'stone', year: 1953, title: 'Toni Stone',
+    lex: 'In 1953, Toni Stone took second base for the Indianapolis Clowns, replacing a young Hank Aaron! The first woman to play regularly in a men\'s major league!',
+    record: 'Toni Stone signed with the Indianapolis Clowns of the Negro American League in 1953 to play second base, the spot Hank Aaron had left. She was the first woman to play regularly in the Negro Leagues; Connie Morgan and Mamie "Peanut" Johnson followed.',
+  },
+  {
+    id: 'green', year: 1959, title: 'The Last Team',
+    lex: 'It came back. It does that. Twelve years after Robinson, Pumpsie Green FINALLY integrated the Boston Red Sox, the very last team to do so!',
+    record: 'The Red Sox were the last of the 16 pre-expansion clubs to integrate. Pumpsie Green made his debut for them on July 21, 1959, more than twelve years after Robinson\'s. The team had worked out Robinson in 1945 and declined to sign him.',
+  },
+  {
+    id: 'oneil', year: 1962, title: "Buck O'Neil",
+    lex: "Buck O'Neil! Negro Leagues star, the first Black coach in American or National League history, and the beating heart of the Negro Leagues Baseball Museum!",
+    record: "Buck O'Neil played and managed for the Kansas City Monarchs. In 1962 the Cubs added him to their coaching staff, the first Black coach in AL or NL history. He helped establish the Negro Leagues Baseball Museum in Kansas City in 1990 and was elected to the Hall of Fame in 2022.",
+  },
+  {
+    id: 'aaron', year: 1974, title: "Hank Aaron's Mail",
+    lex: 'You fed it. In 1973, hatred fed on Hank Aaron\'s chase of Babe Ruth\'s record. Bags of hate mail! He hit 715 anyway. He never fed it back.',
+    record: 'Chasing Babe Ruth\'s home run record, Hank Aaron received roughly 900,000 letters in 1973. Most were supportive, but many were racist or threatening, and the FBI investigated threats. He hit No. 715 on April 8, 1974.',
+  },
+  {
+    id: 'frank', year: 1975, title: 'Frank Robinson',
+    lex: 'OPENING DAY, 1975! Frank Robinson manages Cleveland as baseball\'s first Black manager, bats himself second, and HOMERS IN HIS FIRST AT-BAT. You could not write this! Someone did! History!',
+    record: 'On April 8, 1975, Frank Robinson debuted as player-manager for Cleveland, the first Black manager in MLB history. Batting second as designated hitter, he homered in his first at-bat in a 5-3 win over the Yankees.',
+  },
+  {
+    id: 'major', year: 2020, title: 'Major League, At Last',
+    lex: 'In 2020, Major League Baseball declared the seven Negro Leagues of 1920 to 1948 to be MAJOR LEAGUES. A "longtime oversight," they called it. A CENTURY-long one!',
+    record: 'On December 16, 2020, MLB elevated seven Negro Leagues that played between 1920 and 1948 to major league status, covering about 3,400 players. Commissioner Rob Manfred called it correcting a longtime oversight.',
+  },
+  {
+    id: 'gibson', year: 2024, title: 'Josh Gibson, Batting King',
+    lex: 'And in 2024 the record books were REWRITTEN! Josh Gibson became baseball\'s all-time career batting leader at .372, passing Ty Cobb!',
+    record: 'In May 2024, MLB folded Negro Leagues statistics into its official record after a three-year research project. Josh Gibson became the career leader in batting average (.372), slugging (.718) and OPS (1.177), and holds the single-season batting record, .466 in 1943.',
+  },
+];
+const CODEX_BY_ID = Object.fromEntries(CODEX.map((e) => [e.id, e]));
+profile.codex = profile.codex || [];
+profile.codexRead = profile.codexRead || [];
+const LEX_INTRO = 'GREETINGS, PITCHER! I am LEX, your Codex Companion! The Codex holds the TRUE history of this game\'s great foe. I will share it with you. Often. Whether you like it or not!';
+const LEX_NAGS = [
+  'Have you checked your Codex? You have UNREAD ENTRIES. I can see them. I can always see them.',
+  'Reminder! The Codex is available from the top menu. Lore enjoyers are winners!',
+  'Did you know? Everything I say is in the Codex. Including this. Well, not this.',
+];
+
+// --- the drone ---
+const drone = new THREE.Group();
+const droneEye = new THREE.MeshStandardMaterial({ color: 0x0b2a33, emissive: 0x36d1ff, emissiveIntensity: 1.2 });
+const droneTip = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff3b3b, emissiveIntensity: 2 });
+{
+  const shell = new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.45, metalness: 0.1 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1f2a, roughness: 0.5 });
+  const teal = new THREE.MeshStandardMaterial({ color: 0x0f3a44, emissive: 0x2ad1c9, emissiveIntensity: 1.2 });
+  drone.add(new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 20), shell));
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.087, 0.007, 8, 40), teal);
+  band.rotation.x = Math.PI / 2;
+  drone.add(band);
+  const socket = new THREE.Mesh(new THREE.CircleGeometry(0.05, 32), dark);
+  socket.position.z = 0.078;
+  const iris = new THREE.Mesh(new THREE.CircleGeometry(0.03, 32), droneEye);
+  iris.position.z = 0.0795;
+  const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.011, 20), dark);
+  pupil.position.z = 0.0805;
+  drone.add(socket, iris, pupil);
+  const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.07, 6), dark);
+  stalk.position.set(0.02, 0.11, 0);
+  stalk.rotation.z = -0.25;
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.01, 10, 8), droneTip);
+  tip.position.set(0.03, 0.145, 0);
+  drone.add(stalk, tip);
+  for (const sx of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.03, 12), dark);
+    pod.rotation.z = Math.PI / 2;
+    pod.position.x = sx * 0.1;
+    const rotor = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.004, 6, 20), teal);
+    rotor.position.set(sx * 0.1, 0.02, 0);
+    rotor.rotation.x = Math.PI / 2;
+    rotor.name = 'rotor';
+    drone.add(pod, rotor);
+  }
+  drone.visible = false;
+  camera.add(drone);
+}
+
+const LEX = { queue: [], cur: null, k: 0, idleT: 0, introduced: false, sinceThrow: 0 };
+function lexSay(text, id) {
+  if (LEX.cur?.text === text || LEX.queue.some((q) => q.text === text)) return;
+  LEX.queue.push({ text, id });
+  if (LEX.queue.length > 3) LEX.queue.shift();
+}
+function lexUnlock(id) {
+  if (!CODEX_BY_ID[id] || profile.codex.includes(id)) return;
+  profile.codex.push(id);
+  saveProfile();
+  renderCodexBtn();
+  lexSay(CODEX_BY_ID[id].lex, id);
+}
+function lexTimed() {
+  const next = CODEX.find((e) => !profile.codex.includes(e.id));
+  if (next) return lexUnlock(next.id);
+  const unread = profile.codex.length - profile.codexRead.length;
+  lexSay(unread > 0 ? LEX_NAGS[0] : pick(LEX_NAGS.slice(1)));
+}
+function lexDone() {
+  LEX.cur = null;
+  $('lex').classList.remove('on');
+  setTimeout(() => snark('lex', 0.45), 600);
+}
+$('lex').addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  const c = LEX.cur;
+  if (!c) return;
+  if (c.shown < c.text.length) {
+    c.shown = c.text.length;
+    $('lex-text').textContent = c.text;
+  } else lexDone();
+});
+const droneHidden = new THREE.Vector3(),
+  droneShown = new THREE.Vector3();
+function updateLex(dt) {
+  const busy = !!(state.modal || state.frozen || state.kc);
+  // start the next line when nothing else is in the way
+  if (!LEX.cur && !busy && LEX.queue.length) {
+    const q = LEX.queue.shift();
+    LEX.cur = { ...q, shown: 0, hold: 0 };
+    $('lex-text').textContent = '';
+    $('lex').classList.add('on');
+    sfx.lexChirp();
+    if (q.id) {
+      const e = CODEX_BY_ID[q.id];
+      toastQ.push({ t1: 'New Codex Entry', t2: `${e.year} · ${e.title}`, t3: 'Read it in the Codex', g: '', icon: BOOK, cls: 'codex' });
+      runToasts();
+    }
+  }
+  const c = LEX.cur;
+  if (c && !busy) {
+    if (c.shown < c.text.length) {
+      const before = Math.floor(c.shown);
+      c.shown = Math.min(c.text.length, c.shown + dt * 42);
+      const n = Math.floor(c.shown);
+      if (n !== before) {
+        $('lex-text').textContent = c.text.slice(0, n);
+        if (n % 3 === 0) sfx.lexBlip();
+      }
+    } else if ((c.hold += dt) > 3.5 + c.text.length * 0.02) lexDone();
+  }
+  // timed interruptions
+  if (!busy && !LEX.cur && !LEX.queue.length && LEX.introduced) {
+    LEX.idleT += dt;
+    if (LEX.idleT > 45) {
+      LEX.idleT = 0;
+      lexTimed();
+    }
+  } else LEX.idleT = 0;
+  // idle snark
+  LEX.sinceThrow += dt;
+  if (LEX.sinceThrow > 30 && !busy) {
+    LEX.sinceThrow = 0;
+    snark('idle', 1);
+  }
+  // fly the drone in and out
+  LEX.k = clamp(LEX.k + (c ? dt * 2.6 : -dt * 2.2), 0, 1);
+  drone.visible = LEX.k > 0.001;
+  if (drone.visible) {
+    const ax = Math.min(1, camera.aspect / 1.6);
+    droneHidden.set(-1.7 * ax - 0.4, 0.45, -1.5);
+    droneShown.set(-0.8 * ax, camera.aspect < 1 ? 0.3 : 0.25, -1.5);
+    const e = c ? easeOutBack(LEX.k) : easeInOut(LEX.k);
+    drone.position.lerpVectors(droneHidden, droneShown, e);
+    const t = state.t + performance.now() / 1000;
+    drone.position.y += Math.sin(t * 2.3) * 0.012;
+    drone.rotation.set(Math.sin(t * 1.7) * 0.08, Math.sin(t * 1.1) * 0.25 + 0.15, Math.sin(t * 2) * 0.06);
+    const talking = c && c.shown < c.text.length;
+    droneEye.emissiveIntensity = talking ? 1.3 + Math.abs(Math.sin(t * 22)) * 1.6 : 1.5;
+    droneTip.emissiveIntensity = Math.sin(t * 6) > 0 ? 2.5 : 0.3;
+    drone.children.forEach((m) => m.name === 'rotor' && (m.rotation.z += dt * 30));
+  }
+}
+const BOOK = '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M5 3h11a3 3 0 0 1 3 3v14a1 1 0 0 1-1 1H7a3 3 0 0 1-3-3V4a1 1 0 0 1 1-1zm1 15a1 1 0 0 0 1 1h10v-2H7a1 1 0 0 0-1 1zm3-11v2h7V7H9z"/></svg>';
+function renderCodexBtn() {
+  const unread = profile.codex.filter((id) => !profile.codexRead.includes(id)).length;
+  $('codex-count').textContent = unread;
+  $('btn-codex').classList.toggle('has', unread > 0);
+}
+$('btn-codex').addEventListener('click', () => openModal('codex'));
+RENDER.codex = (p) => {
+  const unlocked = CODEX.filter((e) => profile.codex.includes(e.id));
+  let sel = unlocked.find((e) => !profile.codexRead.includes(e.id)) || unlocked[0];
+  p.innerHTML = `<button class="x" aria-label="Close">&times;</button>
+    <div class="ph"><b>CODEX</b><span>${unlocked.length} of ${CODEX.length} entries · narrated by LEX, your Codex Companion</span></div>
+    <div class="codex"><div class="clist" id="clist"></div><div class="cread" id="cread"></div></div>
+    <div class="fine">Facts checked against <a href="https://sabr.org/bioproj/" target="_blank" rel="noopener">SABR</a>, the <a href="https://baseballhall.org/" target="_blank" rel="noopener">National Baseball Hall of Fame</a> and <a href="https://www.mlb.com/history/negro-leagues" target="_blank" rel="noopener">MLB.com</a>. Keep throwing to unlock more.</div>`;
+  const list = p.querySelector('#clist');
+  const read = p.querySelector('#cread');
+  const draw = () => {
+    list.innerHTML = CODEX.map((e) => {
+      const has = profile.codex.includes(e.id);
+      const unread = has && !profile.codexRead.includes(e.id);
+      return `<button class="citem ${has ? '' : 'locked'} ${sel && sel.id === e.id ? 'on' : ''}" data-id="${e.id}" ${has ? '' : 'disabled'}><span>${has ? e.year : '????'}</span>${has ? e.title : 'Locked'}${unread ? '<i></i>' : ''}</button>`;
+    }).join('');
+    if (!sel) {
+      read.innerHTML = '<div class="empty">No entries yet. LEX will be thrilled to change that.</div>';
+      return;
+    }
+    if (!profile.codexRead.includes(sel.id)) profile.codexRead.push(sel.id);
+    saveProfile();
+    renderCodexBtn();
+    read.innerHTML = '<div class="cy"></div><h3></h3><p class="lexq"></p><div class="rl">The record</div><p class="rec"></p>';
+    read.querySelector('.cy').textContent = sel.year;
+    read.querySelector('h3').textContent = sel.title;
+    read.querySelector('.lexq').textContent = 'LEX: ' + sel.lex;
+    read.querySelector('.rec').textContent = sel.record;
+  };
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('.citem');
+    if (!b || b.disabled) return;
+    sel = CODEX_BY_ID[b.dataset.id];
+    draw();
+  });
+  draw();
+};
+renderCodexBtn();
+
+// ===========================================================================
+// The player character has opinions. Subtitles, read aloud by the browser's voice.
+// ===========================================================================
+const SNARK = {
+  throw: ['Here goes nothing.', 'Watch this.', "This one's personal.", 'I trained my whole life for this. Mostly on my couch.'],
+  hit: ['Got it.', "That's gonna leave a mark.", 'Right in the ideology.', 'Direct hit. Society is healing.', 'Bonk.'],
+  miss: ['The wind. It was the wind.', 'I meant to do that.', 'That was a warning shot.', 'Who moved the word?', 'Okay, the plinth deserved that one.'],
+  shatter: ['Get wrecked, concept.', 'And stay down.', 'One letter closer.', "That's what you get for being a bad idea."],
+  demolish: ['Six letters. Zero chance.', "Is that it? Are we done? We're not done, are we.", 'Somebody get this plinth a broom.'],
+  rebuild: ['Oh, come on.', 'Of course it came back. It always comes back.', 'The respawn timer on racism is way too short.'],
+  offer: ['Absolutely not.', "Three times the damage? That's how they get you.", 'Hard pass.', "I'm not falling for that."],
+  restraint: ['Not today.', 'Nice try, catcher.', 'Growth.', 'Look at me, being the bigger person.'],
+  tempt: ['Why did I do that.', 'Okay, that made it worse. Noted.', 'In my defense, the button was glowing.'],
+  levelup: ['Level up. For throwing balls at a word.', 'Wow. Numbers.', 'Can I turn these off?'],
+  ach: ['Another trophy. My shelf is crying.', 'An achievement for that? Really?', "I'm being congratulated for existing."],
+  common: ['A slightly different ball. Thrilling.', 'Common. Like my hopes.'],
+  shiny: ['Okay, that one is kind of nice.', 'Ooh. Fancy.'],
+  legendary: ["Okay, I'll admit it. That's shiny.", 'LEGENDARY? For me? I mean. Whatever.'],
+  killcam: ['Why is everything slow.', 'Cinematic.', "I didn't need to see that again."],
+  lex: ["That's actually important. Why are you saying it like a movie trailer?", 'Real history. Real people. Less fog machine, please.', "Okay, that one's genuinely good. Still. Inside voice.", 'You could just say it normally, you know.', 'Who gave the drone a thesaurus?'],
+  login: ["I've been here thirty seconds. Daily reward?", 'Ah. The calendar of obligation.'],
+  gfx: ['Ray tracing on a baseball. Sure.', 'Motion blur: always on. Of course it is.'],
+  pass: ['A hundred tiers. I have a job.', 'Premium track locked. Shocking.'],
+  idle: ['Are we throwing or what?', "The word's still there, by the way.", "I'm just gonna stand here then."],
+  word: ['Did the word just change?', 'Spelling bee, but violent.'],
+  sun: ['I just hit the sun. That feels like a mistake.'],
+  plague: ['Why are there BUGS?', 'Locusts. Classic.'],
+  swish: ['Wrong sport. Right result.'],
+  bucket: ['Buckets.', 'And one.'],
+  intro: ['Oh no. A companion.'],
+};
+const LOUD = new Set(['demolish', 'rebuild', 'tempt', 'sun', 'plague', 'login', 'gfx', 'pass', 'legendary', 'intro', 'lex']);
+let lastSnark = -1e9;
+const tts = { voice: null };
+function pickVoice() {
+  try {
+    const vs = speechSynthesis.getVoices();
+    tts.voice = vs.find((v) => /^en[-_]US/i.test(v.lang) && /(david|alex|fred|daniel|guy|male)/i.test(v.name)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+  } catch {}
+}
+if ('speechSynthesis' in window) {
+  pickVoice();
+  try {
+    speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  } catch {}
+}
+function speak(text) {
+  if (TEST || sfx.muted || !('speechSynthesis' in window)) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (tts.voice) u.voice = tts.voice;
+    u.rate = 1.04;
+    u.pitch = 0.72;
+    u.volume = 0.95;
+    speechSynthesis.speak(u);
+  } catch {}
+}
+function snark(kind, chance = 1) {
+  const now = performance.now();
+  if (!SNARK[kind] || Math.random() > chance) return;
+  if (!LOUD.has(kind) && (now - lastSnark < 6000 || (LEX.cur && LEX.cur.shown < LEX.cur.text.length))) return;
+  lastSnark = now;
+  const line = pick(SNARK[kind]);
+  const el = $('say');
+  $('say-text').textContent = line;
+  el.classList.remove('on');
+  void el.offsetWidth;
+  el.classList.add('on');
+  clearTimeout(snark.t);
+  snark.t = setTimeout(() => el.classList.remove('on'), 2400 + line.length * 45);
+  speak(line);
+}
+$('mute').addEventListener('click', () => {
+  if (sfx.muted) {
+    try {
+      speechSynthesis.cancel();
+    } catch {}
+  }
+});
+
+// What triggers lore and snark.
+function banter(name, d = {}) {
+  switch (name) {
+    case 'throw':
+      LEX.sinceThrow = 0;
+      lexUnlock('walker');
+      snark('throw', 0.08);
+      break;
+    case 'hit':
+      lexUnlock('colorline');
+      if (d.heater) lexUnlock('paige');
+      else if (d.pitch && d.pitch !== 'fastball') lexUnlock('doby');
+      snark('hit', 0.3);
+      break;
+    case 'shatter':
+      lexUnlock('robinson');
+      snark('shatter', 0.5);
+      break;
+    case 'demolish':
+      if (profile.codex.includes('major')) lexUnlock('gibson');
+      lexUnlock('major');
+      snark('demolish');
+      break;
+    case 'rebuild':
+      lexUnlock('green');
+      snark('rebuild');
+      break;
+    case 'restraint':
+      lexUnlock('guts');
+      snark('restraint', 0.8);
+      break;
+    case 'tempt':
+      lexUnlock('aaron');
+      snark('tempt');
+      break;
+    case 'word':
+      lexUnlock('manley');
+      snark('word', 0.7);
+      break;
+    case 'miss':
+      snark('miss', 0.3);
+      break;
+    case 'sun':
+      snark('sun');
+      break;
+    case 'swish':
+      snark('swish', 0.8);
+      break;
+    case 'bucket':
+      snark('bucket', 0.6);
+      break;
+  }
+}
+
 renderXP();
 setTimeout(() => openModal('login'), 700);
 setTimeout(() => unlock('open'), 1600);
+// LEX introduces himself once the login calendar is out of the way
+setTimeout(function intro() {
+  if (state.modal) return setTimeout(intro, 800);
+  LEX.introduced = true;
+  lexSay(LEX_INTRO);
+  setTimeout(() => snark('intro'), 5200);
+}, 2400);
 
 // ---------------------------------------------------------------------------
 // Frame update
@@ -2749,6 +3177,7 @@ function update(realDt) {
   realDt = Math.min(realDt, 1 / 30);
   updateKillcam(realDt);
   simUpdate(realDt * state.timeScale);
+  updateLex(realDt);
   updatePost(realDt);
 }
 
@@ -3029,6 +3458,9 @@ if (TEST) {
     addXP: (n) => addXP(n),
     openModal: (k) => openModal(k),
     closeModal: () => closeModal(),
+    lex: () => LEX,
+    snark: (k) => snark(k),
+    lexTimed: () => lexTimed(),
     throwAtLetter(i, power = 1, dy = 0, pitch) {
       if (pitch) state.call = pitch;
       const L = letters[i];

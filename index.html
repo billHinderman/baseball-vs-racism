@@ -242,6 +242,45 @@
     .srow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
     .panel { padding: 18px 14px; }
   }
+
+  #lex { position: fixed; left: 14px; bottom: 24px; z-index: 7; display: none; gap: 12px; align-items: flex-start; width: min(460px, calc(100vw - 28px)); padding: 12px 14px; border-radius: 14px; background: rgba(8,22,30,.92); border: 1px solid rgba(54,209,255,.55); box-shadow: 0 0 24px rgba(54,209,255,.25), 0 10px 30px rgba(0,0,0,.5); color: #e8f8ff; cursor: pointer; }
+  #lex.on { display: flex; animation: lexIn .35s cubic-bezier(.2,1.4,.4,1); }
+  @keyframes lexIn { from { transform: translateX(-30px); opacity: 0; } }
+  .lex-face { flex: none; filter: drop-shadow(0 0 8px rgba(54,209,255,.6)); }
+  .lex-name { font: 900 12px/1 system-ui, sans-serif; letter-spacing: .12em; color: #36d1ff; margin-bottom: 6px; }
+  .lex-name span { font-weight: 600; letter-spacing: .04em; opacity: .75; color: #bfeaff; }
+  #lex-text { font: 600 15px/1.4 system-ui, sans-serif; min-height: 42px; }
+  .lex-hint { margin-top: 6px; font-size: 11px; opacity: .5; }
+  #say { position: fixed; left: 50%; bottom: 132px; transform: translateX(-50%); z-index: 7; display: none; max-width: min(620px, 92vw); padding: 8px 14px; border-radius: 8px; background: rgba(0,0,0,.72); color: #fff; font: 600 16px/1.35 system-ui, sans-serif; text-align: center; pointer-events: none; text-shadow: 0 1px 2px #000; }
+  #say b { color: #ffd23a; margin-right: 8px; letter-spacing: .08em; font-size: 13px; }
+  #say.on { display: block; animation: fadeIn .2s; }
+  .toast.codex .trophy { background: #0f5a74; color: #bfeaff; }
+  .toast.codex { border-color: rgba(54,209,255,.5); }
+  #btn-codex.has { background: #0f5a74; border-color: #7fd8ff; animation: nudge 1.4s ease-in-out infinite; }
+  .codex { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+  .clist { display: flex; flex-direction: column; gap: 4px; max-height: 56vh; overflow: auto; }
+  .citem { position: relative; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1); background: #1d2230; color: #eef0f6; font: 700 13px/1.25 system-ui, sans-serif; cursor: pointer; min-height: 40px; }
+  .citem span { display: block; font-size: 11px; color: #36d1ff; font-weight: 800; }
+  .citem.on { background: #0f3a4c; border-color: #36d1ff; }
+  .citem.locked { opacity: .4; cursor: default; }
+  .citem i { position: absolute; right: 10px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #ffd23a; }
+  .cread { padding: 14px 16px; border-radius: 10px; background: #f4ecd8; color: #2a2116; max-height: 56vh; overflow: auto; }
+  .cread .cy { font: 900 13px/1 system-ui, sans-serif; letter-spacing: .14em; color: #8a5a1a; }
+  .cread h3 { margin: 6px 0 10px; font: 700 26px/1.1 Georgia, "Times New Roman", serif; }
+  .cread .lexq { margin: 0 0 12px; padding: 10px 12px; border-left: 3px solid #36a7c9; background: rgba(54,167,201,.1); font-style: italic; font-size: 15px; line-height: 1.45; }
+  .cread .rl { font: 800 11px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #6a5a40; margin-bottom: 6px; }
+  .cread .rec { margin: 0; font: 400 16px/1.55 Georgia, "Times New Roman", serif; }
+  .cread .empty { font-style: italic; opacity: .7; }
+  .panel .fine a { color: #7fd8ff; }
+  @media (max-width: 520px) {
+    #lex { left: 10px; right: 10px; bottom: auto; top: 140px; width: auto; }
+    #lex-text { font-size: 14px; }
+    #say { bottom: 140px; font-size: 14px; }
+    #toasts { bottom: 212px; }
+    .codex { grid-template-columns: minmax(0, 1fr); }
+    .clist { flex-direction: row; overflow-x: auto; max-height: none; }
+    .citem { flex: none; width: 140px; }
+  }
 </style>
 </head>
 <body>
@@ -260,6 +299,7 @@
   <div id="topbtns">
     <button id="btn-pass" class="tbtn" type="button">BATTLE PASS · <b id="pass-tier">1</b></button>
     <button id="btn-crates" class="tbtn" type="button">CRATES · <b id="crate-count">0</b></button>
+    <button id="btn-codex" class="tbtn" type="button">CODEX · <b id="codex-count">0</b></button>
     <button id="btn-gfx" class="tbtn" type="button">GRAPHICS</button>
     <button id="mute" class="tbtn" type="button" aria-label="Toggle sound">SOUND: ON</button>
   </div>
@@ -279,6 +319,11 @@
   <div id="pops"></div>
 </div>
 <div id="flares"></div>
+<div id="lex" role="status" aria-live="polite">
+  <div class="lex-face"><svg viewBox="0 0 48 48" width="44" height="44"><circle cx="24" cy="24" r="21" fill="#eef2f6"/><ellipse cx="24" cy="24" rx="21" ry="3" fill="#2ad1c9" opacity=".8"/><circle cx="24" cy="24" r="12" fill="#1a1f2a"/><circle cx="24" cy="24" r="7.5" fill="#36d1ff"/><circle cx="24" cy="24" r="2.8" fill="#1a1f2a"/><circle cx="27" cy="21" r="1.6" fill="#fff"/></svg></div>
+  <div class="lex-body"><div class="lex-name">LEX <span>· Codex Companion</span></div><div id="lex-text"></div><div class="lex-hint">Click to skip</div></div>
+</div>
+<div id="say"><b>YOU</b><span id="say-text"></span></div>
 <div id="letterbox"><span id="kc-label">KILLCAM</span></div>
 <div id="modal"><div class="panel" id="panel"></div></div>
 <div id="frost"></div>
