@@ -11,6 +11,7 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **RA** (C-I-S-M gone): the sun god rises, in sunglasses, and it turns to day. Hit the sun with a full-power throw and a plague of locusts comes for you.
   - **CIS** (R-A-M gone): every pitch flies dead straight, with no break and no drop.
   - **R** (only R left): your ball is a letter R.
+  - ...and twelve more hidden words. No hints. Go find them.
 - Throw a ball cleanly through the hole in the C and it's basketball from then on: bouncy basketballs, swishes and bricks.
 - Balls are never removed. They pile up where they land.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.

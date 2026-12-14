@@ -339,6 +339,7 @@ const crowd = { level: 0, hold: 0 };
     heads.setColorAt(i, col.set(pick(skins)));
   });
   scene.add(bodies, heads);
+  crowd.meshes = [bodies, heads];
   const dummy = new THREE.Object3D();
   crowd.update = (t, dt) => {
     if (crowd.hold > 0) crowd.hold -= dt;
@@ -374,6 +375,7 @@ const font = new Font(fontJson);
 const LETTER_COLOR = new THREE.Color(0x8c8156);
 const CHARRED = new THREE.Color(0x2e241c);
 const SICK = new THREE.Color(0x3b4020);
+const BLUSH = new THREE.Color(0xe0607a);
 const crackMat = new THREE.MeshBasicMaterial({ color: 0x17110c, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const chunkGeo = new THREE.IcosahedronGeometry(1, 0);
 
@@ -674,6 +676,7 @@ for (const k in heldLooks) {
 function setHeldLook() {
   const look = state.call === 'racist' ? 'murky' : projectileKind();
   for (const k in heldLooks) heldLooks[k].visible = k === look;
+  held.scale.setScalar(state.word === 'CM' ? 0.55 * CM_SCALE * 2 : 0.55);
 }
 camera.add(held);
 held.scale.setScalar(0.55);
@@ -756,6 +759,7 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   sfx.ensure();
   if (state.frozen || state.busy) return;
+  if (state.word === 'AI') return popAt('AUTOPILOT ENGAGED', e.clientX, e.clientY, 'good');
   if (e.pointerType === 'mouse' && e.button === 2) return shakeOff();
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   setAim(e);
@@ -810,7 +814,7 @@ function renderSign() {
 }
 // Every few calls the catcher offers the tempting pitch.
 function newCall(allowTempt = true) {
-  const canTempt = allowTempt && stats.throws >= 2 && state.callsSinceOffer >= 3;
+  const canTempt = allowTempt && stats.throws >= 2 && state.callsSinceOffer >= 3 && state.word !== 'AI';
   if (canTempt && (Math.random() < 0.35 || state.callsSinceOffer >= 7)) {
     state.call = 'racist';
     state.callsSinceOffer = 0;
@@ -825,7 +829,7 @@ function newCall(allowTempt = true) {
   renderSign();
 }
 function shakeOff() {
-  if (state.charging || state.busy || state.frozen) return;
+  if (state.charging || state.busy || state.frozen || state.word === 'AI') return;
   if (state.call === 'racist') {
     stats.restraint++;
     updateHud();
@@ -849,11 +853,33 @@ function throwBall(power, target) {
   state.power = 0;
   if (state.call === 'racist') return throwTempt(origin, power);
 
-  const P = state.straight ? { ...PITCHES[state.call], bx: 0, by: 0 } : PITCHES[state.call];
   const tgt = target ? target.clone() : aimPoint(aimNdc, new THREE.Vector3());
-  // Solve for the launch velocity that lands exactly on the aim point at full power, with
-  // gravity and the pitch's break included. Weaker throws are slower, so they drop and break more.
-  const d = tgt.sub(origin);
+  const { vel, brk, P } = launchFor(power, tgt, origin);
+  const rc = state.word === 'RC';
+  if (rc) vel.copy(tgt).sub(origin).normalize().multiplyScalar(RC_SPEED);
+  const cm = state.word === 'CM';
+
+  const kind = projectileKind();
+  const mesh = makeProjectile(kind);
+  if (cm) mesh.scale.setScalar(CM_SCALE);
+  mesh.quaternion.random();
+  mesh.position.copy(origin);
+  scene.add(mesh);
+  // spin that matches the pitch: backspin, topspin, or sideways
+  const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
+  const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
+  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk, pitch: state.call, rest: false, kind, r: (kind === 'hoop' ? HOOP_R : BALL_R) * (cm ? CM_SCALE : 1), straight: state.straight, prevCz: Infinity, rc, prevY: origin.y, wasLive: true, didHit: false });
+
+  sfx.whoosh(power * (P.speed / SPEED_MAX));
+  onThrowWord(P, power, rc);
+  newCall(true);
+}
+
+// Solve for the launch velocity that lands exactly on the aim point at full power, with gravity
+// and the pitch's break included. Weaker throws are slower, so they drop and break more.
+function launchFor(power, tgt, origin) {
+  const P = state.straight ? { ...PITCHES[state.call], bx: 0, by: 0 } : PITCHES[state.call];
+  const d = tgt.clone().sub(origin);
   const T = d.length() / P.speed;
   const fwd = new THREE.Vector3(d.x, 0, d.z).normalize();
   const right = new THREE.Vector3().crossVectors(fwd, UP).normalize();
@@ -862,19 +888,7 @@ function throwBall(power, target) {
   const vel = d.addScaledVector(right, -P.bx).addScaledVector(UP, -P.by).multiplyScalar(1 / T);
   if (!state.straight) vel.y += 0.5 * G * T;
   vel.multiplyScalar(0.36 + 0.64 * power);
-
-  const kind = projectileKind();
-  const mesh = makeProjectile(kind);
-  mesh.quaternion.random();
-  mesh.position.copy(origin);
-  scene.add(mesh);
-  // spin that matches the pitch: backspin, topspin, or sideways
-  const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
-  const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
-  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk: { T, right, kx, ky, nx: P.nx, ny: P.ny }, pitch: state.call, rest: false, kind, r: kind === 'hoop' ? HOOP_R : BALL_R, straight: state.straight, prevCz: Infinity });
-
-  sfx.whoosh(power * (P.speed / SPEED_MAX));
-  newCall(true);
+  return { vel, brk: { T, right, kx, ky, nx: P.nx, ny: P.ny }, P };
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +971,7 @@ function swish(C) {
 }
 
 function hitLetter(L, ball, lp) {
+  ball.didHit = true;
   const speed = ball.vel.length();
   const ballVel = ball.vel.clone();
   ball.live = false;
@@ -977,6 +992,8 @@ function hitLetter(L, ball, lp) {
 
   stats.hits++;
   updateHud();
+  if (state.word === 'C' && L.ch === 'C' && !ball.heater) return playC(L, local, contact);
+  onHitWord(L, L.hp - (ball.heater ? 2 : 1) <= 0);
   const dmg = ball.heater ? 2 : 1;
   L.hp -= dmg;
   sfx.hit(ball.heater);
@@ -1420,7 +1437,11 @@ function checkWord() {
     sfx.ramOn();
     banner('R', 'Your ball is an R now.', 2400);
   }
-  if (w !== prev) setHeldLook();
+  if (w !== prev) {
+    WORD_MODES[prev]?.exit?.();
+    WORD_MODES[w]?.enter?.();
+    setHeldLook();
+  }
   const ra = w === 'RA';
   if (ra && !state.sunUp) {
     state.sunUp = true;
@@ -1489,6 +1510,7 @@ function checkSun(b) {
   const vn = b.vel.dot(n);
   if (vn < 0) b.vel.addScaledVector(n, -1.4 * vn);
   b.live = false; // it bounces off and falls; balls are never removed
+  b.didHit = true;
   if (state.plague) return;
   state.sunAnger = 1;
   sfx.sunHit();
@@ -1619,6 +1641,419 @@ function updatePlague(dt) {
 }
 
 // ---------------------------------------------------------------------------
+// Hidden words. Knock out letters until only these are standing (in order) and the game changes.
+// RA, RAM, CIS and R are handled in checkWord(); everything below is the second batch.
+// ---------------------------------------------------------------------------
+const RC_SPEED = 11;
+const CM_SCALE = 0.15;
+const v3 = () => new THREE.Vector3();
+const chirp = () => sfx.ramOn();
+const show = (id, on) => $(id).classList.toggle('on', on);
+
+// --- AIM: a dotted preview of exactly where the called pitch will go ---
+const AIM_N = 170;
+const aimGeo = new THREE.BufferGeometry();
+aimGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(AIM_N * 3), 3));
+const aimDots = new THREE.Points(aimGeo, new THREE.PointsMaterial({ map: softDot, color: 0x9dffc4, size: 8, sizeAttenuation: false, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending }));
+aimDots.frustumCulled = false;
+aimDots.visible = false;
+scene.add(aimDots);
+const aimO = v3(),
+  aimT = v3(),
+  aimV = v3();
+function updateAimLine() {
+  const on = state.word === 'AIM' && !state.busy && !state.frozen && state.call !== 'racist' && state.heldAppear > 0.9;
+  aimDots.visible = on;
+  if (!on) return;
+  held.updateMatrixWorld(true);
+  held.getWorldPosition(aimO);
+  aimPoint(aimNdc, aimT);
+  const { vel, brk } = launchFor(state.charging ? state.power : 1, aimT, aimO);
+  aimV.copy(vel);
+  const p = aimO.clone();
+  const arr = aimGeo.attributes.position.array;
+  let n = 0,
+    t = 0;
+  const h = 0.005;
+  for (; n < AIM_N; n++) {
+    arr[n * 3] = p.x;
+    arr[n * 3 + 1] = p.y;
+    arr[n * 3 + 2] = p.z;
+    for (let k = 0; k < 2; k++) {
+      t += h;
+      aimV.y -= G * h;
+      aimV.addScaledVector(brk.right, brk.kx * Math.pow(Math.min(t / brk.T, 1.8), brk.nx) * h);
+      aimV.y += brk.ky * Math.pow(Math.min(t / brk.T, 1.8), brk.ny) * h;
+      p.addScaledVector(aimV, h);
+    }
+    if (p.y < 0 || p.z < aimT.z - 0.05) {
+      n++;
+      break;
+    }
+  }
+  aimGeo.setDrawRange(0, n);
+  aimGeo.attributes.position.needsUpdate = true;
+}
+
+// --- RC: the ball flies slowly and steers toward wherever you point ---
+const rcPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const rcGoalV = v3();
+function rcTarget(b) {
+  rcPlane.constant = -(WORD_Z + 0.45);
+  if (b.pos.z < WORD_Z + 0.7) return null; // past the word: keep going straight
+  raycaster.setFromCamera(aimNdc, camera);
+  return raycaster.ray.intersectPlane(rcPlane, rcGoalV);
+}
+
+// --- RIM: a hoop drops onto the plinth ---
+const hoop = new THREE.Group();
+hoop.ready = false;
+hoop.k = 0;
+const RIM_R = 0.5;
+const hoopBoard = new THREE.Box3();
+{
+  const orange = new THREE.MeshStandardMaterial({ color: 0xe0561c, roughness: 0.4, metalness: 0.6 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.3 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.5 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x555b66, roughness: 0.5, metalness: 0.6 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(RIM_R, 0.035, 8, 40).rotateX(Math.PI / 2), orange);
+  rim.castShadow = true;
+  const board = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.25, 0.06), white);
+  board.position.set(0, 0.45, -0.62);
+  board.castShadow = true;
+  const sq = (w, hh, x, y) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.02), red);
+    m.position.set(x, y, -0.585);
+    hoop.add(m);
+  };
+  sq(0.62, 0.04, 0, 0.42);
+  sq(0.62, 0.04, 0, 0.06);
+  sq(0.04, 0.4, -0.29, 0.24);
+  sq(0.04, 0.4, 0.29, 0.24);
+  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.6), orange);
+  bracket.position.set(0, 0, -0.31);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1, 10), steel);
+  pole.name = 'pole';
+  const net = [];
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2,
+      b = ((i + 1.5) / 14) * Math.PI * 2;
+    net.push(Math.cos(a) * RIM_R, 0, Math.sin(a) * RIM_R, Math.cos(b) * 0.3, -0.5, Math.sin(b) * 0.3);
+    net.push(Math.cos(b) * RIM_R, 0, Math.sin(b) * RIM_R, Math.cos(a + 0.3) * 0.3, -0.5, Math.sin(a + 0.3) * 0.3);
+  }
+  const netGeo = new THREE.BufferGeometry();
+  netGeo.setAttribute('position', new THREE.Float32BufferAttribute(net, 3));
+  const netMesh = new THREE.LineSegments(netGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }));
+  netMesh.name = 'net';
+  hoop.add(rim, board, bracket, pole, netMesh);
+  hoop.visible = false;
+  scene.add(hoop);
+}
+const easeOutBounce = (x) => {
+  const n = 7.5625,
+    d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
+};
+const hoopHome = v3();
+function placeHoop() {
+  // between where the A and C stood
+  const x = ((letters[1].rest.x + letters[2].rest.x) / 2) * state.wordScaleGoal;
+  hoopHome.set(x, PED_H + 4.3, WORD_Z + 0.5);
+  const pole = hoop.getObjectByName('pole');
+  const top = -0.175,
+    bottom = PED_H - hoopHome.y;
+  pole.scale.y = top - bottom;
+  pole.position.set(0, (top + bottom) / 2, -0.72);
+}
+function updateHoop(dt) {
+  const want = state.word === 'RIM';
+  hoop.k = clamp(hoop.k + (want ? dt / 0.9 : -dt / 0.7), 0, 1);
+  hoop.visible = hoop.k > 0;
+  hoop.ready = want && hoop.k >= 1;
+  if (!hoop.visible) return;
+  const drop = want ? 1 - easeOutBounce(hoop.k) : 1 - easeInOut(hoop.k);
+  hoop.position.copy(hoopHome).add(tmpV.set(0, drop * 24, 0));
+  const net = hoop.getObjectByName('net');
+  hoop.netSwish = Math.max(0, (hoop.netSwish || 0) - dt * 2.5);
+  net.scale.y = 1 + Math.sin(hoop.netSwish * 18) * 0.25 * hoop.netSwish;
+  hoopBoard.setFromCenterAndSize(tmpV.copy(hoop.position).add(tmpV2.set(0, 0.45, -0.62)), tmpV2.set(1.9, 1.25, 0.06));
+}
+function hoopCollide(b) {
+  const c = hoop.position;
+  if (collideBox(b.pos, b.vel, b.r, hoopBoard, 0.55, 0.9)) {
+    if (b.live) pop('OFF THE GLASS!', b.pos);
+    b.live = false;
+    b.didHit = true;
+    b.touched = true;
+  }
+  const dx = b.pos.x - c.x,
+    dz = b.pos.z - c.z;
+  const hd = Math.hypot(dx, dz);
+  if (hd > 1e-4) {
+    const cp = tmpV.set(c.x + (dx / hd) * RIM_R, c.y, c.z + (dz / hd) * RIM_R);
+    const d = b.pos.distanceTo(cp);
+    if (d < b.r + 0.035) {
+      const n = tmpV2.copy(b.pos).sub(cp).divideScalar(d || 1);
+      b.pos.copy(cp).addScaledVector(n, b.r + 0.036);
+      const vn = b.vel.dot(n);
+      if (vn < 0) {
+        b.vel.addScaledVector(n, -1.6 * vn);
+        if (-vn > 1) sfx.clank();
+      }
+      b.live = false;
+      b.didHit = true;
+      b.touched = true;
+    }
+  }
+  if (b.prevY > c.y && b.pos.y <= c.y && hd < RIM_R - b.r * 0.5) {
+    state.points = (state.points || 0) + 2;
+    hoop.netSwish = 1;
+    sfx.swish();
+    sfx.cheer(0.9, 2);
+    crowd.excite(1, 0.8);
+    pop(b.touched ? `BUCKET! ${state.points} PTS` : `NOTHING BUT NET! ${state.points} PTS`, c, 'big');
+    b.didHit = true;
+    b.touched = true;
+  }
+  b.prevY = b.pos.y;
+}
+
+// --- AC: snow, frost and your breath ---
+const SNOW_N = 1600;
+const snowGeo = new THREE.BufferGeometry();
+{
+  const a = new Float32Array(SNOW_N * 3);
+  for (let i = 0; i < SNOW_N; i++) a.set([rand(-24, 24), rand(0, 18), rand(WORD_Z - 24, WORD_Z + 30)], i * 3);
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(a, 3));
+}
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ map: softDot, color: 0xffffff, size: 0.16, transparent: true, opacity: 0, depthWrite: false }));
+snow.frustumCulled = false;
+snow.visible = false;
+scene.add(snow);
+function updateSnow(dt) {
+  state.acK = clamp((state.acK || 0) + (state.word === 'AC' ? dt / 2.5 : -dt / 1.5), 0, 1);
+  snow.visible = state.acK > 0.01;
+  snow.material.opacity = 0.9 * state.acK;
+  $('frost').style.opacity = (state.acK * 0.95).toFixed(3);
+  if (!snow.visible) return;
+  const a = snowGeo.attributes.position.array;
+  for (let i = 0; i < SNOW_N; i++) {
+    a[i * 3 + 1] -= (1 + (i % 7) * 0.18) * dt;
+    a[i * 3] += Math.sin(state.t * 0.8 + i) * 0.4 * dt;
+    if (a[i * 3 + 1] < 0) a[i * 3 + 1] = 18;
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+  if (state.word === 'AC') {
+    state.breathT = (state.breathT || 0) + dt;
+    if (state.breathT > 3.2) {
+      state.breathT = 0;
+      camera.updateMatrixWorld(true);
+      spawnDust(camera.localToWorld(v3().set(0, -0.32, -0.9)), 4, 0.45, 0xe8f2ff);
+    }
+  }
+}
+
+// --- AM: a radio announcer calls the game ---
+const CALL_THROW = ["Here's the windup... and the {p}!", 'Set, and a {p} on the way.', 'The {p}... here it comes.', 'Checks the sign: {p}.'];
+const CALL_HIT = ['Right on the screws! The {l} is rattled.', 'Smacked the {l}! What a pitch.', "Square on the {l}, and it's wobbling, folks."];
+const CALL_KILL = ['The {l} is GONE! I have never seen anything like it.', 'Down goes the {l}! Down goes the {l}!', "Folks, the {l} has left the building."];
+const CALL_MISS = ['Way outside. Ball one.', 'In the dirt, and the plinth takes another one.', 'High and wide. The crowd groans.', 'Just missed! So close.'];
+function announce(text) {
+  if (state.word !== 'AM') return;
+  const el = $('radio-text');
+  el.textContent = text;
+  el.classList.remove('type');
+  void el.offsetWidth;
+  el.classList.add('type');
+}
+
+// --- ASM: the game compiles to assembly ---
+let asmAddr = 0x401000;
+function asmLog(...lines) {
+  if (state.word !== 'ASM') return;
+  const box = $('asm-lines');
+  for (const line of lines) {
+    const row = document.createElement('div');
+    row.textContent = '0x' + asmAddr.toString(16).toUpperCase().padStart(8, '0') + '  ' + line;
+    asmAddr += Math.floor(rand(2, 7));
+    box.appendChild(row);
+  }
+  while (box.children.length > 16) box.firstChild.remove();
+}
+
+// --- C: a playable C ---
+const C_SCALE = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25, 587.33, 659.25, 698.46, 783.99, 880.0, 987.77, 1046.5];
+const C_NAMES = 'CDEFGABCDEFGABC';
+function playC(L, local, contact) {
+  const i = clamp(Math.round(((local.y + L.size.y / 2) / L.size.y) * 14), 0, 14);
+  sfx.note(C_SCALE[i]);
+  L.flash = 0.6;
+  L.wobble = 0.12;
+  pop(C_NAMES[i] + (i >= 7 ? "'" : ''), contact, 'good');
+}
+
+// --- I: the stadium empties ---
+const spot = new THREE.SpotLight(0xfff0d0, 0, 40, 0.22, 0.6, 0);
+spot.position.set(0, 16, WORD_Z + 6);
+scene.add(spot, spot.target);
+
+// Throw / hit / miss hooks used by AM, ASM and RC.
+function onThrowWord(P, power, rc) {
+  if (rc) {
+    sfx.rcWhine();
+    popAt('STEER IT!', window.innerWidth / 2, window.innerHeight * 0.6, 'good');
+  }
+  announce(pick(CALL_THROW).replaceAll('{p}', P.name.toLowerCase()));
+  asmLog(`mov   eax, ${Math.round(power * 100)}        ; power`, `call  throw_${state.call}`);
+}
+function onHitWord(L, killed) {
+  announce(pick(killed ? CALL_KILL : CALL_HIT).replaceAll('{l}', L.ch));
+  asmLog(killed ? `call  shatter          ; ${L.ch} is gone` : `dec   byte [${L.ch}.hp]`);
+}
+function onMissWord() {
+  announce(pick(CALL_MISS));
+  asmLog('jmp   .miss');
+}
+
+const WORD_MODES = {
+  AIM: { enter: () => (chirp(), banner('AIM', 'Aim assist enabled.', 2400)) },
+  RC: { enter: () => (chirp(), banner('RC', 'Remote control. Steer it in flight.', 2400)) },
+  AI: {
+    enter: () => {
+      chirp();
+      banner('AI', "Sit back. It's got this.", 2600);
+      state.autoT = -1.5;
+      state.call = 'fastball';
+      renderSign();
+    },
+  },
+  CM: { enter: () => (chirp(), banner('CM', 'The ball is one centimeter now.', 2400)) },
+  RIM: {
+    enter: () => {
+      placeHoop();
+      chirp();
+      banner('RIM', 'Hoop incoming.', 2200);
+      setTimeout(() => sfx.bounce(9, true), 450);
+    },
+  },
+  AC: {
+    enter: () => {
+      chirp();
+      banner('AC', 'Someone cranked the air conditioning.', 2600);
+      sfx.drone('ac', true);
+    },
+    exit: () => sfx.drone('ac', false),
+  },
+  AM: {
+    enter: () => {
+      sfx.setRadio(true);
+      banner('AM', 'Now on AM radio.', 2400);
+      show('radio', true);
+      $('radio-text').textContent = "...and we're back, live from the ballpark.";
+    },
+    exit: () => {
+      sfx.setRadio(false);
+      show('radio', false);
+    },
+  },
+  ASM: {
+    enter: () => {
+      chirp();
+      document.body.classList.add('asm');
+      show('asm', true);
+      $('asm-lines').innerHTML = '';
+      asmLog('section .text', 'global  _start', '_start:', 'call  load_racism', 'cmp   [letters], 3');
+      banner('ASM', 'Compiling to assembly.', 2400);
+    },
+    exit: () => {
+      document.body.classList.remove('asm');
+      show('asm', false);
+    },
+  },
+  RACI: {
+    enter: () => {
+      chirp();
+      banner('RACI', "Let's align on ownership.", 2400);
+      show('raci', true);
+    },
+    exit: () => show('raci', false),
+  },
+  ISM: {
+    enter: () => {
+      sfx.sadTrombone();
+      show('bubble', true);
+    },
+    exit: () => show('bubble', false),
+  },
+  I: {
+    enter: () => {
+      for (const m of crowd.meshes) m.visible = false;
+      sfx.silenceCrowd(1e5);
+      sfx.drone('wind', true);
+      show('alone', true);
+    },
+    exit: () => {
+      for (const m of crowd.meshes) m.visible = true;
+      sfx.restoreCrowd();
+      sfx.drone('wind', false);
+      show('alone', false);
+    },
+  },
+  C: { enter: () => (chirp(), banner('C', 'Play it softly.', 2400)) },
+};
+
+function updateWords(dt) {
+  const w = state.word;
+  updateAimLine();
+  updateHoop(dt);
+  updateSnow(dt);
+
+  // AI throws full-power heaters by itself
+  if (w === 'AI' && !state.busy && !state.frozen && state.phase === 'play') {
+    state.autoT += dt;
+    const alive = letters.filter((l) => l.alive);
+    if (state.autoT > 1.3 && alive.length) {
+      state.autoT = 0;
+      const L = pick(alive);
+      const smp = pick(L.samples);
+      state.call = 'fastball';
+      state.heldAppear = 1;
+      throwBall(1, L.mesh.localToWorld(v3().set(smp.p.x, smp.p.y, L.front)));
+    }
+  }
+
+  // ISM shrinks, huddles together and blushes
+  const ism = w === 'ISM';
+  const alive = letters.filter((l) => l.alive);
+  const mean = alive.reduce((s, l) => s + l.rest.x, 0) / Math.max(alive.length, 1);
+  for (const L of letters) {
+    const k = 1 - Math.exp(-3 * dt);
+    L.mScale = (L.mScale ?? 1) + ((ism ? 0.55 : 1) - (L.mScale ?? 1)) * k;
+    L.mOff = (L.mOff || 0) + ((ism ? (mean - L.rest.x) * 0.45 : 0) - (L.mOff || 0)) * k;
+    L.blush = (L.blush || 0) + ((ism ? 1 : 0) - (L.blush || 0)) * k;
+  }
+  if (ism) {
+    const p = wordGroup.localToWorld(v3().set(mean, 1.6, 0)).project(camera);
+    const b = $('bubble');
+    b.style.left = ((p.x + 1) / 2) * window.innerWidth + 'px';
+    b.style.top = ((1 - p.y) / 2) * window.innerHeight + 'px';
+  }
+
+  // I: lights down, one spotlight
+  state.iK = clamp((state.iK || 0) + (w === 'I' ? dt / 2 : -dt / 1), 0, 1);
+  if (state.iK > 0) {
+    key.intensity *= 1 - 0.75 * state.iK;
+    hemi.intensity *= 1 - 0.7 * state.iK;
+    spot.intensity = 3.2 * state.iK;
+    const I = letters[3];
+    I.mesh.getWorldPosition(spot.target.position);
+  } else spot.intensity = 0;
+}
+
+// ---------------------------------------------------------------------------
 // Frame update
 // ---------------------------------------------------------------------------
 const restM = new THREE.Matrix4();
@@ -1645,11 +2080,12 @@ function update(dt) {
     L.wobble *= Math.exp(-3 * dt);
     L.flash *= Math.exp(-7 * dt);
     const m = L.mesh;
-    m.position.set(L.rest.x, L.rest.y + Math.sin(t * 1.7 + i * 0.8) * 0.05, L.rest.z + L.recoil);
+    const ms = L.mScale ?? 1;
+    m.position.set(L.rest.x + (L.mOff || 0), L.rest.y + Math.sin(t * 1.7 + i * 0.8) * 0.05 - ((1 - ms) * L.size.y) / 2, L.rest.z + L.recoil);
     m.rotation.set(L.tiltX + Math.sin(t * 21) * L.wobble * 0.4, Math.sin(t * 17) * L.wobble, L.tiltZ);
-    m.scale.set(1 / Math.sqrt(L.squash), L.squash, 1);
+    m.scale.set(ms / Math.sqrt(L.squash), ms * L.squash, ms);
     L.feed = Math.max(0, (L.feed || 0) - dt * 0.5);
-    L.mat.color.copy(L.base).lerp(SICK, Math.min(L.feed, 1) * 0.75);
+    L.mat.color.copy(L.base).lerp(SICK, Math.min(L.feed, 1) * 0.75).lerp(BLUSH, (L.blush || 0) * 0.55);
     L.mat.emissive.setRGB(L.flash * 0.9 + L.feed * 0.05, L.flash * 0.45 + L.feed * 0.05, L.flash * 0.2);
   });
   scene.updateMatrixWorld();
@@ -1677,11 +2113,14 @@ function update(dt) {
     if (b.rest) continue; // balls are never removed; once still they just stop simulating
     b.age += dt;
     const R0 = b.r;
+    if (b.rc && (b.age > 6 || !b.live)) b.rc = false;
+    const rcGoal = b.rc ? rcTarget(b) : null;
     for (let s = 0; s < SUB; s++) {
+      if (rcGoal) b.vel.lerp(tmpV2.copy(rcGoal).sub(b.pos).normalize().multiplyScalar(RC_SPEED), 1 - Math.exp(-6 * h));
       // CIS: dead straight until it hits something or is well past the word
       if (b.straight && (!b.live || b.pos.z < WORD_Z - 4 || b.age > 2.5)) b.straight = false;
-      if (!b.straight) b.vel.y -= G * h;
-      if (b.live && !b.straight) {
+      if (!b.straight && !b.rc) b.vel.y -= G * h;
+      if (b.live && !b.straight && !b.rc) {
         // the pitch's break, growing through the flight
         b.t += h;
         const br = b.brk;
@@ -1694,6 +2133,7 @@ function update(dt) {
       if (b.live && checkLetters(b)) continue;
       if (b.live) checkThroughC(b);
       if (b.live && sun.visible && state.sunT > 0.6) checkSun(b);
+      if (hoop.ready) hoopCollide(b);
       if (collideBox(b.pos, b.vel, R0, pedBox, b.kind === 'hoop' ? 0.7 : 0.4, 0.85)) {
         if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
         b.live = false;
@@ -1731,6 +2171,8 @@ function update(dt) {
       }
     }
     b.mesh.position.copy(b.pos);
+    if (b.wasLive && !b.live && !b.didHit) onMissWord(b);
+    b.wasLive = b.live;
     const sp = Math.hypot(b.vel.x, b.vel.z);
     if (b.pos.y <= R0 + 0.01 && sp > 0.05 && b.kind !== 'r') {
       b.spinAxis.set(b.vel.z, 0, -b.vel.x).normalize();
@@ -1833,6 +2275,7 @@ function update(dt) {
   crowd.update(t, dt);
   updateSun(dt);
   updatePlague(dt);
+  updateWords(dt);
 
   // camera shake
   camBase.lerp(camGoal, 1 - Math.exp(-2 * dt));
@@ -1904,6 +2347,31 @@ if (TEST) {
       renderSign();
     },
     shakeOff,
+    setWord(word) {
+      // knock out every letter not in the word (letters stay in RACISM order)
+      let j = 0;
+      const kill = [];
+      letters.forEach((L, i) => {
+        if (L.ch === word[j]) j++;
+        else kill.push(i);
+      });
+      window.__bvr.killLetters(kill);
+    },
+    get word() {
+      return state.word;
+    },
+    hoop: () => hoop,
+    throwAtLocal(i, x, y, power = 0.85) {
+      const L = letters[i];
+      state.heldAppear = 1;
+      throwBall(power, L.mesh.localToWorld(new THREE.Vector3(x, y, L.front)));
+    },
+    dropAt(x, y, z) {
+      const mesh = makeBall();
+      scene.add(mesh);
+      const pos = new THREE.Vector3(x, y, z);
+      balls.push({ mesh, pos, vel: new THREE.Vector3(), live: false, heater: false, spinAxis: UP.clone(), spin: 0, age: 0, t: 0, brk: null, rest: false, kind: 'normal', r: BALL_R, straight: false, prevCz: Infinity, rc: false, prevY: y, wasLive: false, didHit: true });
+    },
     throwAtSun(power = 1) {
       state.heldAppear = 1;
       throwBall(power, sun.position.clone());
