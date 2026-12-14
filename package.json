@@ -1,0 +1,14 @@
+{
+  "name": "baseball-vs-racism",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A tiny three.js game: throw baseballs at the concept of racism.",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=game.js",
+    "dev": "esbuild src/main.js --bundle --format=esm --target=es2020 --outfile=game.js --watch --servedir=."
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "^0.187.0"
+  }
+}

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Throw a Baseball at Racism</title>
+<meta name="description" content="A tiny three.js game: wind up and throw baseballs at the concept of racism.">
+<meta property="og:title" content="Throw a Baseball at Racism">
+<meta property="og:description" content="Wind up. Let it fly. It keeps coming back, so keep throwing.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23f3eee2' stroke='%23999' stroke-width='2'/%3E%3Cpath d='M16 12c8 10 8 30 0 40M48 12c-8 10-8 30 0 40' stroke='%23c8202a' stroke-width='3' fill='none' stroke-dasharray='4 3'/%3E%3C/svg%3E">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #120f1c; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; touch-action: none; }
+  #hud { position: fixed; inset: 0; pointer-events: none; color: #fff; }
+
+  .board { position: absolute; top: 14px; left: 14px; background: #0e2a1d; border: 3px solid #d9c27a; border-radius: 8px; padding: 8px 12px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.45), inset 0 0 0 2px #071a11; }
+  .board-title { font-weight: 800; font-size: 11px; letter-spacing: .14em; color: #d9c27a; text-align: center; margin-bottom: 6px; }
+  .board-row { display: flex; gap: 6px; }
+  .cell { display: flex; flex-direction: column; align-items: center; min-width: 64px; }
+  .lbl { font-size: 10px; letter-spacing: .12em; color: #e9e4d4; opacity: .85; }
+  .num { margin-top: 3px; min-width: 52px; text-align: center; background: #050a07; border-radius: 4px; padding: 3px 6px; font: 700 22px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #ffb43a; text-shadow: 0 0 8px rgba(255,170,40,.75); }
+
+  #mute { pointer-events: auto; position: absolute; top: 14px; right: 14px; background: rgba(10,14,24,.7); color: #e9e4d4; border: 1px solid rgba(255,255,255,.25); border-radius: 6px; padding: 7px 10px; font: 700 11px/1 system-ui, sans-serif; letter-spacing: .1em; cursor: pointer; }
+  #mute:hover { background: rgba(10,14,24,.9); }
+
+  #charge { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .meter { position: relative; width: min(300px, 70vw); height: 16px; border: 2px solid rgba(255,255,255,.85); border-radius: 10px; background: rgba(0,0,0,.45); overflow: hidden; opacity: .35; transition: opacity .15s; }
+  body.charging .meter { opacity: 1; }
+  .fill { height: 100%; width: 0; background: linear-gradient(90deg, #4cd964, #ffd23a 70%, #ff5a2a); }
+  .fill.max { box-shadow: 0 0 14px 4px rgba(255,90,40,.8); animation: throb .18s infinite alternate; }
+  @keyframes throb { to { filter: brightness(1.35); } }
+  .sweet { position: absolute; top: 0; bottom: 0; right: 0; width: 4%; border-left: 2px dashed rgba(255,255,255,.8); }
+  .hint { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-shadow: 0 1px 3px rgba(0,0,0,.8); opacity: .9; }
+  .hint b { color: #ffb43a; }
+
+  #banner { position: absolute; top: 24%; left: 0; right: 0; text-align: center; opacity: 0; transform: scale(.6); }
+  #banner.show { animation: bannerIn .45s cubic-bezier(.2,1.6,.4,1) forwards; }
+  #banner .big { font: italic 900 clamp(40px, 9vw, 104px)/1 system-ui, sans-serif; letter-spacing: -.02em; color: #ffcf3a; -webkit-text-stroke: 3px #3a1a00; text-shadow: 0 6px 0 #a3360f, 0 12px 30px rgba(0,0,0,.6); }
+  #banner .small { margin-top: 12px; font-weight: 700; font-size: clamp(15px, 2.4vw, 22px); text-shadow: 0 2px 6px rgba(0,0,0,.9); }
+  @keyframes bannerIn { to { opacity: 1; transform: scale(1); } }
+
+  .pop { position: absolute; transform: translate(-50%, -50%); font: italic 900 26px/1 system-ui, sans-serif; color: #fff; -webkit-text-stroke: 1.5px #1a1208; text-shadow: 0 3px 0 rgba(0,0,0,.5); animation: popUp 1.1s ease-out forwards; white-space: nowrap; }
+  .pop.hot { color: #ff7a2a; font-size: 32px; }
+  .pop.big { color: #ffcf3a; font-size: 38px; }
+  @keyframes popUp { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.5); } 15% { opacity: 1; transform: translate(-50%, -60%) scale(1.15); } 100% { opacity: 0; transform: translate(-50%, -190%) scale(1); } }
+
+  @media (max-width: 520px) {
+    .board { top: 10px; left: 10px; padding: 6px 8px 8px; }
+    .cell { min-width: 52px; }
+    .num { font-size: 18px; min-width: 42px; }
+    .lbl { font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud">
+  <div class="board">
+    <div class="board-title">THROW A BASEBALL AT RACISM</div>
+    <div class="board-row">
+      <div class="cell"><span class="lbl">THROWS</span><span class="num" id="s-throws">0</span></div>
+      <div class="cell"><span class="lbl">HITS</span><span class="num" id="s-hits">0</span></div>
+      <div class="cell"><span class="lbl">DEMOLISHED</span><span class="num" id="s-demo">0</span></div>
+    </div>
+  </div>
+  <button id="mute" type="button" aria-label="Toggle sound">SOUND: ON</button>
+  <div id="banner"><div class="big"></div><div class="small"></div></div>
+  <div id="charge">
+    <div class="meter"><div class="fill" id="fill"></div><div class="sweet"></div></div>
+    <div class="hint"><b>Hold</b> to wind up · <b>release</b> to throw · max power = heater</div>
+  </div>
+  <div id="pops"></div>
+</div>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
