@@ -19,7 +19,11 @@ export class Sfx {
       const comp = (this.comp = ctx.createDynamicsCompressor());
       comp.threshold.value = -16;
       comp.ratio.value = 4;
-      this.master.connect(comp).connect(ctx.destination);
+      // a lowpass at the very end so the killcam can muffle everything
+      this.post = ctx.createBiquadFilter();
+      this.post.type = 'lowpass';
+      this.post.frequency.value = 20000;
+      this.master.connect(comp).connect(this.post).connect(ctx.destination);
       // crowd sounds go through their own bus so the crowd can be silenced
       this.crowdBus = ctx.createGain();
       this.crowdBus.connect(this.master);
@@ -528,6 +532,58 @@ export class Sfx {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
     this._noise({ t0: t, dur: 0.02, type: 'highpass', freq: 3000, gain: 0.07, attack: 0.001 });
+  }
+
+  muffle(on) {
+    if (!this.ctx) return;
+    this.post.frequency.setTargetAtTime(on ? 650 : 20000, this.ctx.currentTime, on ? 0.05 : 0.25);
+  }
+
+  // Killcam: a deep cinematic hit.
+  killcam() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 70, freqEnd: 28, dur: 1.4, gain: 0.9 });
+    this._noise({ t0: t, dur: 1.2, type: 'lowpass', freq: 400, freqEnd: 60, gain: 0.5, attack: 0.01 });
+  }
+
+  // LEVEL UP: a bright brassy arpeggio.
+  levelUp() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this._tone({ t0: t + i * 0.08, freq: f, dur: 0.5, type: 'sawtooth', gain: 0.07, attack: 0.01 });
+      this._tone({ t0: t + i * 0.08, freq: f * 2, dur: 0.35, gain: 0.05, attack: 0.01 });
+    });
+    this._tone({ t0: t + 0.34, freq: 1046.5, dur: 1, type: 'square', gain: 0.05, attack: 0.02 });
+  }
+
+  // Achievement unlocked: a soft two-tone pop.
+  achievement() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 880, dur: 0.18, gain: 0.16 });
+    this._tone({ t0: t + 0.1, freq: 1318.5, dur: 0.5, gain: 0.16 });
+  }
+
+  coin() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 988, dur: 0.09, type: 'square', gain: 0.07 });
+    this._tone({ t0: t + 0.08, freq: 1319, dur: 0.4, type: 'square', gain: 0.07 });
+  }
+
+  reelTick() {
+    if (!this.ready) return;
+    this._tone({ t0: this.ctx.currentTime, freq: 1800, dur: 0.03, type: 'square', gain: 0.04, attack: 0.001 });
+  }
+
+  reveal(rarity) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const chords = { common: [392], rare: [392, 494], epic: [392, 494, 587], legendary: [392, 494, 587, 784, 988] };
+    chords[rarity].forEach((f, i) => this._tone({ t0: t + i * 0.06, freq: f, dur: 1.2, type: 'triangle', gain: 0.1, attack: 0.01 }));
+    if (rarity === 'legendary') this._noise({ t0: t, dur: 1.8, type: 'highpass', freq: 6000, gain: 0.2, attack: 0.05 });
   }
 
   // A short, original ballpark-organ flourish for a full demolition.
