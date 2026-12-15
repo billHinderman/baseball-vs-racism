@@ -42,7 +42,7 @@ npm install
 npm run dev     # rebuilds on change and serves at http://localhost:8000
 ```
 
-`npm run build` writes the bundled `game.js`. The built `game.js` is committed, so the site is fully static: `index.html` + `game.js`.
+`npm run build` writes the bundled `game.js`. The built `game.js` is committed, so the site is fully static: `index.html`, `game.js` and the `assets/` folder.
 
 ## Deploy
 
@@ -53,3 +53,5 @@ npm run dev     # rebuilds on change and serves at http://localhost:8000
 ## Credits
 
 Letters use the MgOpen Moderna Bold glyphs ("helvetiker bold") that ship with three.js. See `fonts/MgOpen-LICENSE.txt`.
+
+Textures and night lighting are CC0 assets from ambientCG and Poly Haven. See `assets/CREDITS.md`. The stadium, the crowd and the characters are built in code.

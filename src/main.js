@@ -4,6 +4,8 @@ import { Font } from 'three/examples/jsm/loaders/FontLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import fontJson from './font.json';
 import { Sfx } from './sfx.js';
+import { createPipeline, createEnvironment, tex, texturesReady, worldUV } from './gfx.js';
+import { buildStadium } from './stadium.js';
 
 // ---------------------------------------------------------------------------
 // Tunables
@@ -70,11 +72,11 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
-const FOG = new THREE.Color(0x4a3550);
-scene.fog = new THREE.Fog(FOG, 40, 130);
+const FOG = new THREE.Color(0x1d2233);
+scene.fog = new THREE.Fog(FOG, 55, 240);
 
 const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
 scene.add(camera);
@@ -82,6 +84,10 @@ const camBase = new THREE.Vector3();
 const camTarget = new THREE.Vector3(0, 2.3, WORD_Z);
 
 const sfx = new Sfx();
+const pipeline = createPipeline(renderer, scene, camera);
+const envMap = createEnvironment(renderer, scene);
+scene.environmentIntensity = 0.85;
+const T = (name, opts) => tex(renderer, name, opts);
 
 // ---------------------------------------------------------------------------
 // Small canvas-texture helpers
@@ -117,7 +123,7 @@ const softDot = canvasTex(128, 128, (ctx, w) => {
 // Sky + stars
 // ---------------------------------------------------------------------------
 let skyMesh, stars;
-const NIGHT = { top: new THREE.Color(0x060a20), mid: new THREE.Color(0x2a2a5c), glow: new THREE.Color(0xe7834e), fog: new THREE.Color(0x4a3550) };
+const NIGHT = { top: new THREE.Color(0x03050f), mid: new THREE.Color(0x0e1430), glow: new THREE.Color(0x3a3a55), fog: new THREE.Color(0x1d2233) };
 const DAY = { top: new THREE.Color(0x1f63d6), mid: new THREE.Color(0x6fb2ff), glow: new THREE.Color(0xffe7a3), fog: new THREE.Color(0xb9d3ea) };
 {
   const sky = (skyMesh = new THREE.Mesh(
@@ -164,19 +170,20 @@ const DAY = { top: new THREE.Color(0x1f63d6), mid: new THREE.Color(0x6fb2ff), gl
 // ---------------------------------------------------------------------------
 // Lights
 // ---------------------------------------------------------------------------
-const hemi = new THREE.HemisphereLight(0x9db4ff, 0x2f4a24, 0.7);
+const hemi = new THREE.HemisphereLight(0x8fa6d8, 0x24301c, 0.45);
 scene.add(hemi);
-const key = new THREE.DirectionalLight(0xfff1dc, 2.6);
-key.position.set(7, 16, WORD_Z + 16);
+const key = new THREE.DirectionalLight(0xfff4e6, 3.0);
+key.position.set(11, 28, WORD_Z + 26);
 key.target.position.set(0, 1, WORD_Z);
 key.castShadow = true;
-key.shadow.mapSize.set(2048, 2048);
-Object.assign(key.shadow.camera, { left: -14, right: 14, top: 12, bottom: -10, near: 1, far: 60 });
+key.shadow.mapSize.set(4096, 4096);
+key.shadow.radius = 3;
+Object.assign(key.shadow.camera, { left: -34, right: 34, top: 26, bottom: -14, near: 1, far: 110 });
 key.shadow.bias = -0.0004;
 key.shadow.normalBias = 0.03;
 scene.add(key, key.target);
-const rim = new THREE.DirectionalLight(0xff9a5c, 1.1);
-rim.position.set(-4, 7, WORD_Z - 20);
+const rim = new THREE.DirectionalLight(0xffe2c0, 1.3);
+rim.position.set(-6, 26, WORD_Z - 34);
 rim.target.position.set(0, 2, WORD_Z);
 scene.add(rim, rim.target);
 
@@ -195,7 +202,23 @@ scene.add(rim, rim.target);
   grass.repeat.set(14, 14);
   grass.center.set(0.5, 0.5);
   grass.rotation = Math.PI / 4;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshStandardMaterial({ map: grass, roughness: 0.95 }));
+  const gr = { repeat: [70, 70] };
+  const grassMat = new THREE.MeshStandardMaterial({ map: T('grass_c.jpg', { srgb: true, ...gr }), normalMap: T('grass_n.jpg', gr), roughnessMap: T('grass_r.jpg', gr), normalScale: new THREE.Vector2(0.8, 0.8), roughness: 1 });
+  // mowing pattern: light and dark diagonal bands that cross into diamonds, like a groomed ballpark
+  grassMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <project_vertex>', '#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGW;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec2 gp = vGW.xz - vec2(0.0, ${(WORD_Z + PED_D / 2 + 1.6).toFixed(3)});
+        float b1 = step(0.5, fract((gp.x + gp.y) / 4.2));
+        float b2 = step(0.5, fract((gp.x - gp.y) / 4.2));
+        diffuseColor.rgb *= 0.86 + 0.2 * mix(b1, b2, 0.5) + 0.06 * (b1 * b2);`
+      );
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), grassMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -207,7 +230,7 @@ scene.add(rim, rim.target);
   });
   dirtTex.wrapS = dirtTex.wrapT = THREE.RepeatWrapping;
   dirtTex.repeat.set(3, 3);
-  const dirt = new THREE.Mesh(new THREE.CircleGeometry(6, 72), new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 }));
+  const dirt = new THREE.Mesh(new THREE.CircleGeometry(6, 96), new THREE.MeshStandardMaterial({ map: T('clay_c.jpg', { srgb: true, repeat: [3.2, 3.2] }), normalMap: T('clay_n.jpg', { repeat: [3.2, 3.2] }), roughnessMap: T('clay_r.jpg', { repeat: [3.2, 3.2] }), normalScale: new THREE.Vector2(1, 1), roughness: 1 }));
   dirt.rotation.x = -Math.PI / 2;
   dirt.position.set(0, 0.012, WORD_Z + 0.8);
   dirt.receiveShadow = true;
@@ -252,134 +275,16 @@ scene.add(rim, rim.target);
 }
 
 // ---------------------------------------------------------------------------
-// Stands, backstop wall, light towers, crowd
+// The ballpark: stands, suites, upper deck, roof lights and the crowd
 // ---------------------------------------------------------------------------
-const crowd = { level: 0, hold: 0 };
-{
-  const standMat = new THREE.MeshStandardMaterial({ color: 0x2b3040, roughness: 0.9 });
-  const rows = 9;
-  const rowR = (i) => WALL_R + 0.9 + i * 1.1;
-  const rowY = (i) => 1.0 + i * 0.62;
-  for (let i = 0; i < rows; i++) {
-    const r = rowR(i);
-    const tread = new THREE.Mesh(new THREE.RingGeometry(r - 0.55, r + 0.55, 64, 1, Math.PI / 2 - STAND_SPAN, STAND_SPAN * 2), standMat);
-    tread.rotation.x = -Math.PI / 2;
-    tread.position.set(0, rowY(i), WORD_Z);
-    tread.receiveShadow = true;
-    scene.add(tread);
-    const riser = new THREE.Mesh(new THREE.CylinderGeometry(r - 0.55, r - 0.55, rowY(i), 64, 1, true, Math.PI - STAND_SPAN, STAND_SPAN * 2), standMat);
-    riser.position.set(0, rowY(i) / 2, WORD_Z);
-    riser.material.side = THREE.DoubleSide;
-    scene.add(riser);
-  }
-  const backR = rowR(rows - 1) + 0.6;
-  const back = new THREE.Mesh(new THREE.CylinderGeometry(backR, backR, 9, 64, 1, true, Math.PI - STAND_SPAN, STAND_SPAN * 2), new THREE.MeshStandardMaterial({ color: 0x1c2030, roughness: 1, side: THREE.DoubleSide }));
-  back.position.set(0, 4.5, WORD_Z);
-  scene.add(back);
-
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(WALL_R, WALL_R, 1.4, 72, 1, true, Math.PI - STAND_SPAN, STAND_SPAN * 2), new THREE.MeshStandardMaterial({ color: 0x1d4d35, roughness: 0.8, side: THREE.DoubleSide }));
-  wall.position.set(0, 0.7, WORD_Z);
-  wall.receiveShadow = true;
-  scene.add(wall);
-  const cap = new THREE.Mesh(new THREE.TorusGeometry(WALL_R, 0.07, 6, 72, STAND_SPAN * 2), new THREE.MeshStandardMaterial({ color: 0xd9c27a, roughness: 0.6 }));
-  cap.rotation.x = Math.PI / 2;
-  cap.rotation.z = -Math.PI / 2 - STAND_SPAN;
-  cap.position.set(0, 1.4, WORD_Z);
-  scene.add(cap);
-
-  // light towers
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.7, metalness: 0.4 });
-  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: 3 });
-  for (const sx of [-1, 1]) {
-    const a = sx * 1.12;
-    const r = 27;
-    const x = Math.sin(a) * r;
-    const z = WORD_Z - Math.cos(a) * r;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 20, 10), poleMat);
-    pole.position.set(x, 10, z);
-    scene.add(pole);
-    const panel = new THREE.Group();
-    panel.position.set(x, 20.5, z);
-    panel.lookAt(0, 3, WORD_Z + 4);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 0.4), poleMat);
-    panel.add(frame);
-    for (let i = 0; i < 4; i++) {
-      for (let j = 0; j < 3; j++) {
-        const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.34, 16), lampMat);
-        lamp.position.set(-1.5 + i, -0.8 + j * 0.8, 0.21);
-        panel.add(lamp);
-      }
-    }
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDot, color: 0xffe6b8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow.scale.set(16, 16, 1);
-    glow.position.set(0, 0, 0.5);
-    panel.add(glow);
-    scene.add(panel);
-  }
-
-  // the crowd: instanced bodies + heads that jump when you land one
-  const shirts = ['#c0392b', '#2c3e50', '#e1b12c', '#ecf0f1', '#2980b9', '#8e44ad', '#16a085', '#d35400', '#7f8c8d', '#27ae60', '#e67e22', '#34495e', '#b03a5b', '#1e5aa8'];
-  const skins = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a1e', '#ffdbac', '#3b2219', '#a86b3c'];
-  const seats = [];
-  for (let i = 0; i < rows; i++) {
-    const r = rowR(i);
-    const step = 0.78;
-    const n = Math.floor((r * STAND_SPAN * 2) / step);
-    for (let k = 0; k <= n; k++) {
-      if (Math.random() < 0.18) continue;
-      const phi = -STAND_SPAN + (k / n) * STAND_SPAN * 2 + rand(-0.01, 0.01);
-      seats.push({ x: Math.sin(phi) * r, y: rowY(i), z: WORD_Z - Math.cos(phi) * r, rot: -phi, phi, phase: rand(0, 6.28), freq: rand(9, 13), amp: rand(0.6, 1.2) });
-    }
-  }
-  const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(0.44, 0.58, 0.32), new THREE.MeshStandardMaterial({ roughness: 0.9 }), seats.length);
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.15, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.8 }), seats.length);
-  const col = new THREE.Color();
-  seats.forEach((s, i) => {
-    bodies.setColorAt(i, col.set(pick(shirts)).lerp(new THREE.Color(0x777777), 0.25));
-    heads.setColorAt(i, col.set(pick(skins)));
-  });
-  scene.add(bodies, heads);
-  crowd.seats = seats;
-  crowd.meshes = [bodies, heads];
-  const dummy = new THREE.Object3D();
-  crowd.update = (t, dt) => {
-    if (crowd.hold > 0) crowd.hold -= dt;
-    else crowd.level *= Math.exp(-1.6 * dt);
-    if (state.hush > 0) crowd.level = 0;
-    const L = crowd.level;
-    const idle = state.hush > 0 ? 0 : 0.015;
-    const stand = crowd.stand || 0,
-      wave = crowd.wave || 0;
-    for (let i = 0; i < seats.length; i++) {
-      const s = seats[i];
-      const jump = Math.max(0, Math.sin(t * s.freq + s.phase)) * 0.32 * L * s.amp + Math.sin(t * 1.3 + s.phase) * idle;
-      const lift = stand * 0.2 + (wave ? wave * 0.65 * Math.pow(Math.max(0, Math.cos(s.phi * 2.4 - t * 2.6)), 14) : 0);
-      const reach = stand * 0.32 * (0.6 + 0.4 * Math.sin(t * 0.9 + s.phase));
-      dummy.position.set(s.x, s.y + 0.29 + jump + lift + reach * 0.29, s.z);
-      dummy.rotation.set(0, s.rot, 0);
-      dummy.scale.set(1, 1 + reach, 1);
-      dummy.updateMatrix();
-      bodies.setMatrixAt(i, dummy.matrix);
-      dummy.position.y += 0.44 + reach * 0.29;
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      heads.setMatrixAt(i, dummy.matrix);
-    }
-    bodies.instanceMatrix.needsUpdate = true;
-    heads.instanceMatrix.needsUpdate = true;
-  };
-  crowd.excite = (level, hold) => {
-    if (state.hush > 0) return;
-    crowd.level = Math.max(crowd.level, level);
-    crowd.hold = Math.max(crowd.hold, hold);
-  };
-}
+const stadium = buildStadium({ scene, T, WORD_Z, WALL_R, SPAN: STAND_SPAN, softDot, state });
+const crowd = stadium.crowd;
 
 // ---------------------------------------------------------------------------
 // The concept of racism: big, ugly 3D letters on a museum plinth
 // ---------------------------------------------------------------------------
 const font = new Font(fontJson);
-const LETTER_COLOR = new THREE.Color(0x8c8156);
+const LETTER_COLOR = new THREE.Color(0xb08350);
 const CHARRED = new THREE.Color(0x2e241c);
 const SICK = new THREE.Color(0x3b4020);
 const BLUSH = new THREE.Color(0xe0607a);
@@ -404,6 +309,9 @@ function insideLetter(L, x, y) {
   return false;
 }
 
+const bz = { repeat: [0.42, 0.42] };
+const bronzeRough = T('bronze_r.jpg', bz);
+const bronzeNormal = T('bronze_n.jpg', bz);
 const wordGroup = new THREE.Group();
 wordGroup.position.set(0, PED_H + HOVER, WORD_Z);
 scene.add(wordGroup);
@@ -431,8 +339,8 @@ let wordWidth = 0;
   wordWidth = pen - LETTER_GAP;
 
   infos.forEach((info, i) => {
-    const mat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughness: 0.82, metalness: 0.05, emissive: new THREE.Color(0) });
-    const chunkMat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughness: 0.9, flatShading: true });
+    const mat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughnessMap: bronzeRough, normalMap: bronzeNormal, normalScale: new THREE.Vector2(0.28, 0.28), roughness: 0.55, metalness: 0.95, emissive: new THREE.Color(0) });
+    const chunkMat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughnessMap: bronzeRough, roughness: 0.75, metalness: 0.95, flatShading: true });
     const mesh = new THREE.Mesh(info.geo, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -518,9 +426,9 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
     }
     speckle(ctx, w, h, 2500, 'rgba(255,255,255,0.12)', 'rgba(0,0,0,0.05)');
   });
-  const mat = new THREE.MeshStandardMaterial({ map: marble, roughness: 0.45 });
+  const mat = new THREE.MeshStandardMaterial({ map: T('marble_c.jpg', { srgb: true }), normalMap: T('marble_n.jpg'), roughnessMap: T('marble_r.jpg'), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.8, metalness: 0 });
   const add = (w, h, d, y) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const m = new THREE.Mesh(worldUV(new THREE.BoxGeometry(w, h, d), 0.22), mat);
     m.position.set(0, y, WORD_Z);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
@@ -547,7 +455,7 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
     ctx.fillText('Please throw baseballs.', w / 2, 196);
   });
   plaqueTex = plaqueTex0;
-  plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.35, metalness: 0.6 });
+  plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.32, metalness: 0.85 });
   const plaque = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.9), plaqueMat);
   plaque.position.set(0, PED_H * 0.48, WORD_Z + PED_D / 2 + 0.006);
   scene.add(plaque);
@@ -557,7 +465,7 @@ const pedBox = new THREE.Box3(new THREE.Vector3(-pedW / 2 - 0.12, 0, WORD_Z - PE
 // Baseballs
 // ---------------------------------------------------------------------------
 const ballGeo = new THREE.SphereGeometry(BALL_R, 32, 16);
-const ballMat = new THREE.MeshStandardMaterial({ color: 0xf3eee2, roughness: 0.55 });
+const ballMat = new THREE.MeshStandardMaterial({ color: 0xfffaf0, map: T('leather_c.jpg', { srgb: true, repeat: [3, 1.5] }), roughnessMap: T('leather_r.jpg', { repeat: [3, 1.5] }), normalMap: T('leather_n.jpg', { repeat: [3, 1.5] }), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 1 });
 const seamMat = new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.6 });
 const seamGeo = (() => {
   // The classic baseball seam curve lies on a sphere when a + b = 1 and c = 2*sqrt(ab).
@@ -1526,8 +1434,8 @@ function updateSun(dt) {
   for (const n of ['top', 'mid', 'glow']) u[n].value.copy(NIGHT[n]).lerp(DAY[n], day);
   scene.fog.color.copy(NIGHT.fog).lerp(DAY.fog, day);
   stars.material.opacity = 0.7 * (1 - day);
-  key.intensity = 2.6 + day * 1.1;
-  hemi.intensity = 0.7 + day * 0.8;
+  key.intensity = 3.0 + day * 1.0;
+  hemi.intensity = 0.45 + day * 0.9;
 }
 
 // ---------------------------------------------------------------------------
@@ -2726,7 +2634,7 @@ const lerpAngle = (a, b, k) => {
 const NO_GRAB = new Set(['egg', 'catcher', 'honey', 'sandwich', 'sandwich2']);
 // balls lying around on the field that visitors can pick up or push
 function pileBalls() {
-  return balls.filter((b) => b.rest && b.mesh.visible && !b.stuck && !b.carried && !b.pushed && !b.hoarded && !b.flying && !NO_GRAB.has(b.kind) && !inPed(b.pos.x, b.pos.z) && Math.abs(b.pos.x) < 12.5 && b.pos.z < 7);
+  return balls.filter((b) => b.rest && b.mesh.visible && !b.stuck && !b.carried && !b.pushed && !b.hoarded && !b.flying && !NO_GRAB.has(b.kind) && !inPed(b.pos.x, b.pos.z) && Math.abs(b.pos.x) < 12.5 && b.pos.z < 7 && b.pos.y < 3 && stadium.floorAt(b.pos.x, b.pos.z, b.pos.y) === null);
 }
 
 // Walking around the plinth instead of through it.
@@ -4208,39 +4116,66 @@ const kissOverlayTex = canvasTex(1024, 576, (ctx, w, h) => {
   ctx.textAlign = 'center';
   ctx.fillText('KISS CAM', w / 2, h - 60);
 });
+// The video board hangs in front of the upper deck. It shows a live TV angle of the word,
+// and the kiss cam when that event is on.
 const jumbo = new THREE.Group();
-const JUMBO_UP = 13.6,
-  JUMBO_DOWN = 0.5;
+const scoreCanvas = document.createElement('canvas');
+scoreCanvas.width = 1024;
+scoreCanvas.height = 576;
+const scoreTex = new THREE.CanvasTexture(scoreCanvas);
+scoreTex.colorSpace = THREE.SRGBColorSpace;
+let scoreKey = '';
+function drawScoreBug() {
+  const key = `${stats.throws}|${stats.hits}|${stats.demolished}|${stats.restraint}`;
+  if (key === scoreKey) return;
+  scoreKey = key;
+  const ctx = scoreCanvas.getContext('2d');
+  ctx.clearRect(0, 0, 1024, 576);
+  ctx.fillStyle = 'rgba(8,12,24,0.82)';
+  ctx.fillRect(40, 470, 700, 70);
+  ctx.fillStyle = '#c8202a';
+  ctx.fillRect(40, 470, 110, 70);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 38px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('LIVE', 95, 518);
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 32px system-ui, sans-serif';
+  ctx.fillText(`THROWS ${stats.throws}   HITS ${stats.hits}   DEMOLISHED ${stats.demolished}`, 172, 517);
+  scoreTex.needsUpdate = true;
+}
+const jumboOverlayMat = new THREE.MeshBasicMaterial({ map: scoreTex, transparent: true, fog: false });
 {
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1d24, roughness: 0.6, metalness: 0.3 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.5, metalness: 0.5 });
   const frame = new THREE.Mesh(new THREE.BoxGeometry(9.0, 5.4, 0.5), frameMat);
+  frame.castShadow = true;
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 4.67), new THREE.MeshBasicMaterial({ map: kissRT.texture, fog: false }));
   screen.position.z = 0.26;
-  const overlay = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 4.67), new THREE.MeshBasicMaterial({ map: kissOverlayTex, transparent: true, fog: false }));
+  const overlay = new THREE.Mesh(new THREE.PlaneGeometry(8.3, 4.67), jumboOverlayMat);
   overlay.position.z = 0.27;
   jumbo.add(frame, screen, overlay);
   for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 14, 0.45), frameMat);
-    post.position.set(sx * 3, -9.6, -0.1);
-    jumbo.add(post);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 2.4), frameMat);
+    strut.position.set(sx * 3.2, 1.8, -1.4);
+    jumbo.add(strut);
   }
-  jumbo.position.set(8, JUMBO_DOWN, WORD_Z - 23.5);
-  jumbo.rotation.y = -0.33;
-  jumbo.scale.setScalar(1.55);
-  jumbo.visible = false;
+  jumbo.scale.setScalar(1.25);
   scene.add(jumbo);
 }
+const tvCam = new THREE.PerspectiveCamera(30, 16 / 9, 0.1, 300);
+let boardFrame = 0;
 state.jumboK = 0;
 const kissMid = new THREE.Vector3();
 function updateKiss(dt) {
   const on = evtIs('kisscam');
-  state.jumboK = clamp(state.jumboK + (on ? dt / 1.6 : -dt / 1.6), 0, 1);
-  jumbo.visible = state.jumboK > 0;
-  jumbo.position.y = JUMBO_DOWN + (JUMBO_UP - JUMBO_DOWN) * easeInOut(state.jumboK);
   // centered on narrow phones, off to the right on wide screens
   const narrow = camera.aspect < 1;
-  jumbo.position.x = narrow ? 0 : 8;
-  jumbo.rotation.y = narrow ? 0 : -0.33;
+  const ja = narrow ? 0 : 0.4,
+    jr = 27.6;
+  jumbo.position.set(Math.sin(ja) * jr, narrow ? 19.2 : 18.4, WORD_Z - Math.cos(ja) * jr);
+  jumbo.rotation.y = -ja;
+  jumboOverlayMat.map = state.kiss && on ? kissOverlayTex : scoreTex;
+  drawScoreBug();
   const K = state.kiss;
   if (!K) return;
   const { a, b } = K;
@@ -4288,15 +4223,23 @@ function updateKiss(dt) {
   if (K.broken && on && state.evt.t > 1) endEvent();
 }
 function preRender() {
+  // the board refreshes every other frame
+  if (boardFrame++ % 2 && !TEST) return;
   const K = state.kiss;
-  if (!jumbo.visible || !K) return;
-  wordGroup.localToWorld(kissMid.set((K.a.rest.x + K.b.rest.x) / 2, K.a.rest.y, 0));
   const t = state.t;
-  kissCam.position.copy(kissMid).add(tmpV.set(Math.sin(t * 0.7) * 0.12, 0.3 + Math.sin(t * 1.1) * 0.05, 5.4));
-  kissCam.lookAt(kissMid.x, kissMid.y + 0.1, kissMid.z);
+  let cam = tvCam;
+  if (K && evtIs('kisscam')) {
+    wordGroup.localToWorld(kissMid.set((K.a.rest.x + K.b.rest.x) / 2, K.a.rest.y, 0));
+    kissCam.position.copy(kissMid).add(tmpV.set(Math.sin(t * 0.7) * 0.12, 0.3 + Math.sin(t * 1.1) * 0.05, 5.4));
+    kissCam.lookAt(kissMid.x, kissMid.y + 0.1, kissMid.z);
+    cam = kissCam;
+  } else {
+    tvCam.position.set(-7.5 + Math.sin(t * 0.13) * 0.6, 2.4 + Math.sin(t * 0.21) * 0.15, WORD_Z + 7.5);
+    tvCam.lookAt(0.8, 2.4, WORD_Z);
+  }
   jumbo.visible = false;
   renderer.setRenderTarget(kissRT);
-  renderer.render(scene, kissCam);
+  renderer.render(scene, cam);
   renderer.setRenderTarget(null);
   jumbo.visible = true;
 }
@@ -4626,9 +4569,11 @@ function update(dt) {
         if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
         b.live = false;
       }
-      if (b.pos.y < R0) {
+      // the field, or a row of seats if it carried into the stands
+      const floorY = stadium.floorAt(b.pos.x, b.pos.z, b.pos.y) ?? 0;
+      if (b.pos.y < floorY + R0) {
         const impact = -b.vel.y;
-        b.pos.y = R0;
+        b.pos.y = floorY + R0;
         if (impact > 0.8) {
           b.vel.y = impact * (b.kind === 'hoop' ? 0.74 : 0.42);
           b.vel.x *= b.kind === 'hoop' ? 0.92 : 0.8;
@@ -4645,6 +4590,23 @@ function update(dt) {
       const dx = b.pos.x,
         dz = b.pos.z - WORD_Z;
       const R = Math.hypot(dx, dz);
+      // suite glass and the back wall of the upper deck
+      if (dz < 0 && Math.abs(Math.atan2(dx, -dz)) < STAND_SPAN) {
+        for (const w of stadium.walls) {
+          if (b.pos.y > w.y0 && b.pos.y < w.y1 && R > w.R - R0 && R < w.R + 0.4) {
+            const nx = -dx / R,
+              nz = -dz / R;
+            const vn = b.vel.x * nx + b.vel.z * nz;
+            if (vn < 0) {
+              b.vel.x -= 1.5 * vn * nx;
+              b.vel.z -= 1.5 * vn * nz;
+            }
+            b.pos.x = -nx * (w.R - R0);
+            b.pos.z = WORD_Z - nz * (w.R - R0);
+            b.live = false;
+          }
+        }
+      }
       if (dz < 0 && R > WALL_R - R0 && R < WALL_R + 0.6 && b.pos.y < 1.4 + R0 && Math.abs(Math.atan2(dx, -dz)) < STAND_SPAN) {
         const nx = -dx / R,
           nz = -dz / R;
@@ -4678,7 +4640,7 @@ function update(dt) {
     if (b.live && b.age > 0.03) trail(b.pos, 0xffffff, 0.12);
     // at rest on the ground or the plinth: stop simulating, but keep the ball forever
     if (!b.live && sp < 0.06 && Math.abs(b.vel.y) < 0.05 && b.age > 1) {
-      const onGround = b.pos.y <= R0 + 0.02;
+      const onGround = b.pos.y <= (stadium.floorAt(b.pos.x, b.pos.z, b.pos.y) ?? 0) + R0 + 0.02;
       const onPlinth = Math.abs(b.pos.y - (PED_H + R0)) < 0.03;
       if (onGround || onPlinth) {
         b.rest = true;
@@ -4768,7 +4730,7 @@ function update(dt) {
   if (state.phase === 'demolished' && state.phaseT > 3.6) startRebuild();
   if (state.phase === 'rebuilding' && state.phaseT > 0.5 && rebuilding === 0) finishRebuild();
 
-  crowd.update(t, dt);
+  stadium.update(t, dt);
   updateSun(dt);
   updatePlague(dt);
   updateWords(dt);
@@ -4789,6 +4751,7 @@ function resize(snap) {
   const w = window.innerWidth,
     h = window.innerHeight;
   renderer.setSize(w, h);
+  pipeline.setSize(w, h);
   const aspect = w / h;
   camera.aspect = aspect;
   camera.fov = aspect < 1 ? 62 : 50;
@@ -4812,11 +4775,19 @@ updateHud();
 renderSign();
 
 let last = performance.now();
+// Once the textures are in, photograph the stadium from home plate so glossy things reflect it.
+function captureStadium() {
+  envMap.capture(new THREE.Vector3(0, 3.2, WORD_Z + 4.5), [wordGroup, held]);
+}
+texturesReady().then(() => setTimeout(captureStadium, 50));
+
+let dtFrame = 1 / 60;
 function loop(now) {
+  dtFrame = Math.min((now - last) / 1000, 0.1);
   update((now - last) / 1000);
   last = now;
   preRender();
-  renderer.render(scene, camera);
+  pipeline.render(dtFrame);
   requestAnimationFrame(loop);
 }
 
@@ -4828,7 +4799,7 @@ if (TEST) {
     },
     render() {
       preRender();
-      renderer.render(scene, camera);
+      pipeline.render(1 / 60);
     },
     throwAtLetter(i, power = 1, dy = 0, pitch) {
       if (pitch) state.call = pitch;
@@ -4889,6 +4860,7 @@ if (TEST) {
     startHorse: () => startHorse(),
     startMower: () => startMower(),
     startRaccoon: () => startRaccoon(),
+    crowdCount: () => crowd.count,
     extras: () => ({ chicks, catcherMan, mower, coon, horse, otherW, stuckBalls, eggBalls, kiss: state.kiss, tarpP: state.tarpP, heapN: state.heapN, hoardN: state.hoardN }),
     endEvent: () => endEvent(),
     get evt() {
