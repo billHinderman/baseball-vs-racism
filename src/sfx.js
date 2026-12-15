@@ -570,6 +570,224 @@ export class Sfx {
     }
   }
 
+  // One sustained ballpark-organ note (drawbar-style harmonics with a little tremolo).
+  _organ(t0, f, dur, gain = 0.2) {
+    const ctx = this.ctx;
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(0.0001, t0);
+    bus.gain.exponentialRampToValueAtTime(gain, t0 + 0.02);
+    bus.gain.setValueAtTime(gain, t0 + Math.max(0.03, dur - 0.08));
+    bus.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    bus.connect(this.master);
+    const trem = ctx.createOscillator();
+    trem.frequency.value = 6.2;
+    const tg = ctx.createGain();
+    tg.gain.value = gain * 0.15;
+    trem.connect(tg).connect(bus.gain);
+    trem.start(t0);
+    trem.stop(t0 + dur + 0.05);
+    for (const [h, g] of [
+      [1, 0.55],
+      [2, 0.32],
+      [3, 0.16],
+      [4, 0.08],
+      [6, 0.04],
+    ]) {
+      const o = ctx.createOscillator();
+      o.frequency.value = f * h;
+      const og = ctx.createGain();
+      og.gain.value = g;
+      o.connect(og).connect(bus);
+      o.start(t0);
+      o.stop(t0 + dur + 0.05);
+    }
+  }
+
+  // The organ only knows A and C.
+  organNote(f, dur = 0.7, gain = 0.2) {
+    if (!this.ready) return;
+    this._organ(this.ctx.currentTime + 0.01, f, dur, gain);
+  }
+
+  // Every other letter gets a kazoo.
+  kazoo() {
+    if (!this.ready) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const f = [196, 220, 247, 294, 330, 392][Math.floor(Math.random() * 6)];
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f * 0.94, t);
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.06);
+    o.frequency.setValueAtTime(f, t + 0.3);
+    o.frequency.exponentialRampToValueAtTime(f * 0.9, t + 0.42);
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 7;
+    const vg = ctx.createGain();
+    vg.gain.value = f * 0.025;
+    vib.connect(vg).connect(o.frequency);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1300;
+    bp.Q.value = 2.5;
+    const bp2 = ctx.createBiquadFilter();
+    bp2.type = 'peaking';
+    bp2.frequency.value = 600;
+    bp2.gain.value = 8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
+    g.gain.setValueAtTime(0.35, t + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    o.connect(bp).connect(bp2).connect(g).connect(this.master);
+    o.start(t);
+    vib.start(t);
+    o.stop(t + 0.5);
+    vib.stop(t + 0.5);
+  }
+
+  eggCrack() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 4; i++) this._noise({ t0: t + i * 0.012, dur: 0.03, type: 'highpass', freq: 2500 + i * 400, gain: 0.35, attack: 0.001 });
+    this._noise({ t0: t + 0.03, dur: 0.18, type: 'lowpass', freq: 700, freqEnd: 250, gain: 0.35, attack: 0.004 });
+  }
+
+  peep() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const f = rand(2600, 3400);
+    this._tone({ t0: t, freq: f, freqEnd: f * 1.25, dur: 0.09, gain: 0.07, attack: 0.005 });
+    if (Math.random() < 0.5) this._tone({ t0: t + 0.13, freq: f * 1.05, freqEnd: f * 1.3, dur: 0.08, gain: 0.06, attack: 0.005 });
+  }
+
+  hatch() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) this._noise({ t0: t + i * 0.05, dur: 0.025, type: 'highpass', freq: 3000, gain: 0.25, attack: 0.001 });
+    setTimeout(() => this.peep(), 220);
+  }
+
+  jarBreak() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t0: t, dur: 0.05, type: 'highpass', freq: 3000, gain: 0.6, attack: 0.001 });
+    for (let i = 0; i < 7; i++) this._tone({ t0: t + rand(0.01, 0.25), freq: rand(2800, 6500), dur: rand(0.05, 0.16), gain: rand(0.04, 0.09), type: 'triangle', attack: 0.002 });
+    this._noise({ t0: t + 0.02, dur: 0.3, type: 'lowpass', freq: 500, freqEnd: 150, gain: 0.3, attack: 0.01 });
+  }
+
+  clop(alt) {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const f = alt ? 900 : 760;
+    this._tone({ t0: t, freq: f, freqEnd: f * 0.6, dur: 0.07, gain: 0.12, type: 'triangle', attack: 0.001 });
+    this._noise({ t0: t, dur: 0.04, freq: 1800, Q: 2, gain: 0.08, attack: 0.001 });
+  }
+
+  // Ride-on mower engine: a loop that runs until it's switched off.
+  mower(on) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (on && !this.mowerNodes) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.09, t + 0.8);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 700;
+      g.connect(this.master);
+      lp.connect(g);
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 38;
+      const o2 = ctx.createOscillator();
+      o2.type = 'square';
+      o2.frequency.value = 76.5;
+      const og = ctx.createGain();
+      og.gain.value = 0.35;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 9;
+      const lg = ctx.createGain();
+      lg.gain.value = 0.5;
+      const am = ctx.createGain();
+      am.gain.value = 0.6;
+      lfo.connect(lg).connect(am.gain);
+      o.connect(am);
+      o2.connect(og).connect(am);
+      am.connect(lp);
+      [o, o2, lfo].forEach((n) => n.start(t));
+      this.mowerNodes = { g, nodes: [o, o2, lfo] };
+    } else if (!on && this.mowerNodes) {
+      const m = this.mowerNodes;
+      this.mowerNodes = null;
+      m.g.gain.cancelScheduledValues(t);
+      m.g.gain.setTargetAtTime(0.0001, t, 0.3);
+      setTimeout(() => {
+        m.nodes.forEach((n) => n.stop());
+        m.g.disconnect();
+      }, 1500);
+    }
+  }
+
+  chitter() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 6; i++) this._tone({ t0: t + i * 0.055, freq: rand(1500, 2300), freqEnd: rand(900, 1300), dur: 0.045, gain: 0.07, type: 'square', attack: 0.003 });
+  }
+
+  // Steady rain on the stadium.
+  rain(on) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (on && !this.rainNodes) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.32, t + 2.5);
+      g.connect(this.master);
+      const src = ctx.createBufferSource();
+      src.buffer = this.pink;
+      src.loop = true;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 400;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 5200;
+      src.connect(hp).connect(lp).connect(g);
+      src.start(t);
+      this.rainNodes = { g, src };
+    } else if (!on && this.rainNodes) {
+      const r = this.rainNodes;
+      this.rainNodes = null;
+      r.g.gain.cancelScheduledValues(t);
+      r.g.gain.setTargetAtTime(0.0001, t, 0.8);
+      setTimeout(() => {
+        r.src.stop();
+        r.g.disconnect();
+      }, 4000);
+    }
+  }
+
+  // The crowd, waiting.
+  ooh() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (const [f, g] of [
+      [340, 0.4],
+      [680, 0.18],
+    ])
+      this._noise({ t0: t, dur: 2.2, freq: f, freqEnd: f * 1.25, Q: 4, gain: g, attack: 0.6, pink: true, dest: this.crowdBus });
+  }
+
+  mwah() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t0: t, dur: 0.06, type: 'highpass', freq: 2500, gain: 0.25, attack: 0.002 });
+    this._tone({ t0: t + 0.02, freq: 420, freqEnd: 300, dur: 0.22, gain: 0.12, type: 'triangle', attack: 0.01 });
+  }
+
   // A short, original ballpark-organ flourish for a full demolition.
   organ() {
     if (!this.ready) return;

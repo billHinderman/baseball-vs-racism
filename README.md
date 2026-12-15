@@ -19,6 +19,19 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **Discount Francis**: a cardboard Francis stands by the plinth. Every letter is 50% off, so hits do double damage. Hit him and he falls over, then pops back up.
   - **I love you mayor stingray**: Mayor Stingray loops over the field and the crowd loves him. Throw near him and he dodges, and they boo.
   - **Wouter De Backer**: a guy named Wouter De Backer stands by the plinth, and his name takes over the plaque. He hates his name. Every hit shows it, and he gets angrier until he rips off his name tag and storms off.
+  - **The other Wouter De Backer**: a different guy with the same name, who loves it. Every hit shows his name and makes him happier. Sometimes both of them show up at once.
+  - **Egg mode**: you throw eggs. They crack on the letters. Eggs that miss hatch, and the chicks wander the field for the rest of the game.
+  - **Honey mode**: you throw honey jars. A letter hit by one gets sticky, and every ball after that sticks where it hits, until the letter shatters.
+  - **Throw the catcher**: the catcher curls up and you throw him. He gets up and walks back to the plate, and then you can throw him again.
+  - **Seventh-inning stretch**: the crowd stands up and stretches, the letters stretch too, and the organ plays a waltz on A and C.
+  - **Rain delay**: it rains, a tarp gets pulled over the word, and the crowd does the wave.
+  - **Kiss cam**: a jumbotron rises and finds two letters next to each other. The crowd waits for them to kiss.
+- Other things happen on their own:
+  - Hats land on the letters. Knocking one off does nothing.
+  - A horse walks across the field. Nothing happens.
+  - When enough balls pile up, a groundskeeper on a ride-on mower shoves them into one heap.
+  - A raccoon steals balls from the field one at a time and hoards them by the stands.
+- The stadium organ only knows A and C. Hitting either letter plays that note, and every other letter gets a kazoo.
 - Balls are never removed. They pile up where they land.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.
 
