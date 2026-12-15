@@ -1301,7 +1301,9 @@ function resume() {
 //   RAM -> your throws become balls of RAM sticks
 // ---------------------------------------------------------------------------
 const sun = new THREE.Group();
-const SUN_R = 6;
+// Ra rises inside the ballpark, over the warning track behind the word; the stands hide the sky.
+const SUN_SCALE = 0.58;
+const SUN_R = 6 * SUN_SCALE;
 const SUN_YELLOW = new THREE.Color(0xffd23a);
 const SUN_ANGRY = new THREE.Color(0xff4a1c);
 let sunBody, smile;
@@ -1359,7 +1361,8 @@ const sunRays = new THREE.Group();
   glow.scale.set(48, 48, 1);
   glow.position.z = -2;
   sun.add(glow);
-  sun.position.set(0, -30, WORD_Z - 75);
+  sun.position.set(0, -9, WORD_Z - 9.5);
+  sun.scale.setScalar(SUN_SCALE);
   sun.visible = false;
   scene.add(sun);
 }
@@ -1424,7 +1427,7 @@ function updateSun(dt) {
   const day = clamp(k, 0, 1);
   sun.visible = state.sunT > 0;
   if (sun.visible) {
-    sun.position.y = -30 + k * 58;
+    sun.position.y = -9 + k * 18;
     sun.lookAt(camera.position);
     sunRays.rotation.z += dt * 0.5;
   }
