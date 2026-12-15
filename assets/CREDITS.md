@@ -18,7 +18,5 @@ From [Poly Haven](https://polyhaven.com), CC0:
 
 All were resized to 1024 px and re-encoded.
 
-## Lighting (`env/`)
-Night-sky lighting maps from [Poly Haven](https://polyhaven.com/hdris), CC0, in the 512 px versions published in the [@pmndrs/assets](https://github.com/pmndrs/assets) package:
-- `night.exr`
-- `park.exr`
+## Lighting
+The night-sky lighting map (`src/night-hdri.js`, embedded in the build) is a [Poly Haven](https://polyhaven.com/hdris) HDRI, CC0, in the 512 px version published in the [@pmndrs/assets](https://github.com/pmndrs/assets) package.

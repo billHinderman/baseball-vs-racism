@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import nightHdri from './night-hdri.js';
 
 const ASSETS = './assets/';
 const loader = new THREE.TextureLoader();
@@ -50,7 +51,7 @@ export function worldUV(geo, scale = 1) {
 export function createEnvironment(renderer, scene) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const env = { hdri: null, rt: null };
-  new EXRLoader().load(ASSETS + 'env/night.exr', (t) => {
+  new EXRLoader().load(nightHdri, (t) => {
     t.mapping = THREE.EquirectangularReflectionMapping;
     env.hdri = t;
     if (!scene.environment) scene.environment = pmrem.fromEquirectangular(t).texture;
