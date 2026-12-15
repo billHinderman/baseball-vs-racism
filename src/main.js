@@ -312,6 +312,10 @@ function insideLetter(L, x, y) {
 
 const bz = { repeat: [0.42, 0.42] };
 const bronzeRough = T('bronze_r.jpg', bz);
+// polished spots in the bronze can't get mirror-sharp, so their highlights stay within range
+const bronzeFloor = (sh) => {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(roughnessFactor, 0.32);');
+};
 const bronzeNormal = T('bronze_n.jpg', bz);
 const wordGroup = new THREE.Group();
 wordGroup.position.set(0, PED_H + HOVER, WORD_Z);
@@ -341,7 +345,11 @@ let wordWidth = 0;
 
   infos.forEach((info, i) => {
     const mat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughnessMap: bronzeRough, normalMap: bronzeNormal, normalScale: new THREE.Vector2(0.28, 0.28), roughness: 0.55, metalness: 0.95, emissive: new THREE.Color(0) });
+    mat.onBeforeCompile = bronzeFloor;
+    mat.customProgramCacheKey = () => 'bronze';
     const chunkMat = new THREE.MeshStandardMaterial({ color: LETTER_COLOR.clone(), roughnessMap: bronzeRough, roughness: 0.75, metalness: 0.95, flatShading: true });
+    chunkMat.onBeforeCompile = bronzeFloor;
+    chunkMat.customProgramCacheKey = () => 'bronze-chunk';
     const mesh = new THREE.Mesh(info.geo, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -515,7 +523,7 @@ function projectileKind() {
   if (state.evt?.name === 'sandwich') return 'sandwich';
   if (state.evt?.name === 'egg') return 'egg';
   if (state.evt?.name === 'honey') return 'honey';
-  if (state.evt?.name === 'catcher' && catcherMan.mode === 'ready') return 'catcher';
+  if (state.evt?.name === 'catcher') return 'catcher';
   if (state.word === 'R') return 'r';
   if (state.ram) return 'ram';
   if (state.hoops) return 'hoop';
@@ -524,7 +532,7 @@ function projectileKind() {
 function makeProjectile(kind) {
   if (kind === 'egg') return makeEgg();
   if (kind === 'honey') return makeHoneyJar();
-  if (kind === 'catcher') return makeCatcherBall();
+  if (kind === 'catcher') return makeThrownCatcher();
   if (kind === 'sandwich') return makeSandwich(1);
   if (kind === 'sandwich2') {
     const g = makeSandwich(2);
@@ -3163,7 +3171,7 @@ function updateStuck() {
 }
 
 // --- Throw the catcher ---
-const CATCHER_R = 0.34;
+const CATCHER_R = 0.45;
 const uniMat = new THREE.MeshStandardMaterial({ color: 0xc9c9c4, roughness: 0.8 });
 const gearMat = new THREE.MeshStandardMaterial({ color: 0x1f2f5a, roughness: 0.55 });
 const maskMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.4, metalness: 0.5 });
@@ -3208,7 +3216,7 @@ function makeCatcherFigure() {
   const root = h.root;
   root.scale.setScalar(0.79);
   root.traverse((o) => (o.castShadow = true));
-  root.userData = { hips: h.hips, torso: h.torso, arms: h.arms, legs: h.legs, pose: { hipY: 1.12, torso: 0, thigh: [0, 0], knee: [0, 0], arm: [0, 0], armZ: [0.12, 0.12], splay: 0 } };
+  root.userData = { hips: h.hips, torso: h.torso, head: h.head, arms: h.arms, legs: h.legs, pose: { hipY: 1.12, torso: 0, thigh: [0, 0], knee: [0, 0], arm: [0, 0], armZ: [0.12, 0.12], splay: 0 } };
   return root;
 }
 const POSES = {
@@ -3216,10 +3224,6 @@ const POSES = {
   squat: { hipY: 0.6, torso: 0.3, thigh: [-1.45, -1.45], knee: [1.7, 1.7], arm: [-1.3, -0.5], armZ: [0.2, 0.35], splay: 0.42 },
   curl: { hipY: 0.46, torso: 0.95, thigh: [-2.3, -2.3], knee: [2.5, 2.5], arm: [-1.9, -1.9], armZ: [0.4, 0.4], splay: 0.1 },
 };
-function walkPose(ph, speed = 1) {
-  const s = Math.sin(ph);
-  return { hipY: 1.095 + Math.abs(Math.cos(ph)) * 0.04, torso: 0.08 * speed, thigh: [s * 0.5 * speed, -s * 0.5 * speed], knee: [Math.max(0, -s) * 0.8 * speed, Math.max(0, s) * 0.8 * speed], arm: [-s * 0.45 * speed, s * 0.45 * speed], armZ: [0.12, 0.12], splay: 0 };
-}
 function applyPose(fig, goal, k) {
   const P = fig.userData.pose;
   const L = (a, b) => a + (b - a) * k;
@@ -3245,107 +3249,55 @@ function applyPose(fig, goal, k) {
     a.rotation.z = (i ? 1 : -1) * P.armZ[i];
   });
 }
-function makeCatcherBall() {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 14), uniMat);
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), gearMat);
-  helmet.position.set(0, 0.2, 0.17);
-  const mask = makeMask();
-  mask.position.set(0, 0.19, 0.32);
-  mask.scale.setScalar(0.85);
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.07), gearMat);
-  chest.position.set(0, 0.0, 0.27);
-  for (const sx of [-1, 1]) {
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.3, 0.09), gearMat);
-    shin.position.set(sx * 0.11, -0.13, 0.25);
-    shin.rotation.x = 0.35;
-    g.add(shin);
-  }
-  const mitt = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), mittMat);
-  mitt.scale.set(1, 1.1, 0.55);
-  mitt.position.set(0.25, 0.08, 0.12);
-  g.add(body, helmet, mask, chest, mitt);
-  g.traverse((o) => (o.castShadow = true));
-  return g;
+// The whole catcher, thrown. He flails through the air, lands sprawled on his back, then sits up
+// right where he landed.
+function makeThrownCatcher() {
+  const wrap = new THREE.Group();
+  const fig = makeCatcherFigure();
+  fig.position.y = -0.95; // his middle is the center of the throw
+  wrap.add(fig);
+  wrap.userData.fig = fig;
+  return wrap;
 }
-const CATCH_SPOT = new THREE.Vector3(0, 0, WORD_Z + PED_D / 2 + 1.05);
-const CATCH_EXIT = new THREE.Vector3(-14, 0, WORD_Z + 4);
-const catcherMan = { fig: makeCatcherFigure(), mode: 'away', path: [], t: 0, ph: 0, vy: 0 };
-catcherMan.fig.visible = false;
-scene.add(catcherMan.fig);
-function catcherGo(dest) {
-  const c = catcherMan;
-  c.path = route(c.fig.position, dest, 0.4);
-  c.dest = dest;
-}
-function updateCatcher(dt) {
-  const c = catcherMan;
-  const f = c.fig;
-  if (c.mode === 'away') return;
-  const on = evtIs('catcher');
-  if (c.mode === 'thrown') {
-    const b = c.ball;
-    if (b.rest || (!b.live && b.age > 3 && b.vel.length() < 1.5)) {
-      b.rest = true;
-      b.vel.set(0, 0, 0);
-      b.mesh.visible = false;
-      f.visible = true;
-      f.position.set(clamp(b.pos.x, -11, 11), groundAt(b.pos.x, b.pos.z), b.pos.z);
-      f.rotation.y = Math.atan2(CATCH_SPOT.x - f.position.x, CATCH_SPOT.z - f.position.z);
-      applyPose(f, POSES.curl, 1);
-      c.mode = 'rising';
-      c.t = 0;
-      sfx.bounce(4);
-    }
-    return;
-  }
-  // stand on the ground or the plinth; fall off the edge
-  const gy = groundAt(f.position.x, f.position.z);
-  if (f.position.y > gy + 0.001 || c.vy > 0) {
-    c.vy -= G * dt;
-    f.position.y += c.vy * dt;
-    if (f.position.y <= gy) {
-      f.position.y = gy;
-      c.vy = 0;
-    }
-  }
-  c.t += dt;
-  if (c.mode === 'rising') {
-    applyPose(f, POSES.stand, 1 - Math.exp(-4 * dt));
-    if (c.t > 1) {
-      c.mode = 'walking';
-      catcherGo(on ? CATCH_SPOT : CATCH_EXIT);
-    }
-    return;
-  }
-  if (c.mode === 'walking' || c.mode === 'enter' || c.mode === 'leave') {
-    if (c.mode === 'walking' && !on && c.dest !== CATCH_EXIT) catcherGo(CATCH_EXIT);
-    const speed = c.mode === 'enter' ? 3.4 : 1.8;
-    c.ph += dt * speed * 4.2;
-    applyPose(f, walkPose(c.ph, Math.min(1.3, speed / 1.8)), 1 - Math.exp(-12 * dt));
-    if (walkAlong(f, c.path, speed, dt)) {
-      if (c.dest === CATCH_EXIT) {
-        c.mode = 'away';
-        f.visible = false;
+const SPRAWL = { hipY: 1.12, torso: -0.1, thigh: [0.15, -0.25], knee: [0.3, 0.1], arm: [-1.4, -1.7], armZ: [1.3, 1.1], splay: 0.45 };
+const SIT = { hipY: 0.2, torso: -0.22, thigh: [-1.5, -1.45], knee: [0.25, 0.4], arm: [0.55, 0.5], armZ: [0.25, 0.25], splay: 0.25 };
+const thrownCatchers = [];
+const lieQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const catchQa = new THREE.Quaternion(),
+  catchQb = new THREE.Quaternion();
+function updateThrownCatchers(dt) {
+  const t = state.t;
+  for (const b of thrownCatchers) {
+    const fig = b.mesh.userData.fig;
+    if (!b.landed) {
+      if (b.rest || (!b.live && b.age > 3 && b.vel.length() < 1.2)) {
+        b.landed = true;
+        b.rest = true;
+        b.vel.set(0, 0, 0);
+        b.spin = 0;
+        b.yaw = rand(0, 6.28);
+        b.sitT = 0;
+        b.floor = stadium.floorAt(b.pos.x, b.pos.z, b.pos.y) ?? groundAt(b.pos.x, b.pos.z);
+        b.mesh.scale.setScalar(1);
+        sfx.bounce(4);
       } else {
-        c.mode = 'settle';
-        c.t = 0;
+        // grows from hand size to full size right after the throw, arms and legs going
+        b.mesh.scale.setScalar(Math.min(1, 0.4 + b.age * 2.4));
+        const w = t * 9 + b.ph;
+        applyPose(fig, { hipY: 1.12, torso: 0.3 * Math.sin(w * 0.7), thigh: [Math.sin(w) * 0.9, -Math.sin(w) * 0.9], knee: [0.5 + 0.4 * Math.sin(w * 1.3), 0.5 - 0.4 * Math.sin(w * 1.3)], arm: [-2.2 + Math.sin(w * 1.1) * 0.9, -2.0 - Math.sin(w * 1.1) * 0.9], armZ: [1.0 + 0.4 * Math.sin(w), 1.0 - 0.4 * Math.sin(w)], splay: 0.35 }, 1);
+        continue;
       }
     }
-    return;
-  }
-  if (c.mode === 'settle' || c.mode === 'ready') {
-    f.rotation.y = lerpAngle(f.rotation.y, 0, 1 - Math.exp(-8 * dt));
-    applyPose(f, POSES.squat, 1 - Math.exp(-7 * dt));
-    if (c.mode === 'settle' && c.t > 0.5) {
-      c.mode = 'ready';
-      setHeldLook();
-    }
-    if (!on) {
-      c.mode = 'leave';
-      catcherGo(CATCH_EXIT);
-      setHeldLook();
-    }
+    b.sitT += dt;
+    catchQa.setFromAxisAngle(UP, b.yaw);
+    catchQb.copy(catchQa).multiply(lieQ);
+    const k = clamp((b.sitT - 1.4) / 0.8, 0, 1);
+    const e = easeInOut(k);
+    b.mesh.quaternion.slerpQuaternions(catchQb, catchQa, e);
+    b.mesh.position.set(b.pos.x, b.floor + 0.14 + e * 0.75, b.pos.z);
+    applyPose(fig, k > 0 ? SIT : SPRAWL, 1 - Math.exp(-(k > 0 ? 6 : 12) * dt));
+    // sitting there, shaking it off
+    if (k >= 1) fig.userData.head.rotation.y = Math.sin(t * 2.2 + b.ph) * 0.35 * Math.max(0, 1 - (b.sitT - 2.2) / 6);
   }
 }
 
@@ -4366,22 +4318,7 @@ function preRender() {
 Object.assign(EVENT_FX, {
   egg: { enter() {}, exit() {} },
   honey: { enter() {}, exit() {} },
-  catcher: {
-    enter() {
-      const c = catcherMan;
-      if (c.mode === 'away') {
-        c.fig.visible = true;
-        c.fig.position.copy(CATCH_EXIT);
-        applyPose(c.fig, POSES.stand, 1);
-        c.mode = 'enter';
-        catcherGo(CATCH_SPOT);
-      } else if (c.mode === 'walking' || c.mode === 'leave') {
-        c.mode = 'walking';
-        catcherGo(CATCH_SPOT);
-      }
-    },
-    exit() {},
-  },
+  catcher: { enter() {}, exit() {} },
   otherwouter: {
     enter() {
       if (state.evt.both === undefined) state.evt.both = Math.random() < 0.35;
@@ -4445,10 +4382,10 @@ EVENT_FX.wouter.exit = function () {
 function afterThrow(b) {
   if (b.kind === 'egg') eggBalls.push(b);
   if (b.kind === 'catcher') {
-    catcherMan.mode = 'thrown';
-    catcherMan.ball = b;
-    catcherMan.fig.visible = false;
-    setHeldLook();
+    b.ph = rand(0, 6.28);
+    b.spin = 5;
+    b.mesh.scale.setScalar(0.4);
+    thrownCatchers.push(b);
   }
 }
 function afterHit(L, b, lp) {
@@ -4507,13 +4444,18 @@ function extraCollide(b) {
 for (const [k, make] of [
   ['egg', makeEgg],
   ['honey', makeHoneyJar],
-  ['catcher', makeCatcherBall],
+  ['catcher', makeThrownCatcher],
 ]) {
   heldLooks[k] = make();
   heldLooks[k].traverse((o) => (o.castShadow = false));
   heldLooks[k].visible = false;
   if (k === 'egg') heldLooks[k].scale.setScalar(1.05);
-  if (k === 'catcher') heldLooks[k].scale.setScalar(0.75);
+  if (k === 'catcher') {
+    // a whole (small, from here) man, carried sideways
+    heldLooks[k].scale.setScalar(0.42);
+    heldLooks[k].rotation.z = Math.PI / 2;
+    applyPose(heldLooks[k].userData.fig, SPRAWL, 1);
+  }
   held.add(heldLooks[k]);
 }
 
@@ -4570,7 +4512,7 @@ function updateExtras(dt) {
   updateEggs(dt);
   updateChicks(dt);
   updateFlying(dt);
-  updateCatcher(dt);
+  updateThrownCatchers(dt);
   updateOther(dt);
   updateHorse(dt);
   updateMower(dt);
@@ -4979,12 +4921,26 @@ if (TEST) {
     startMower: () => startMower(),
     startRaccoon: () => startRaccoon(),
     crowdCount: () => crowd.count,
+    // test only: a tiny dot bright enough to overflow the frame buffer, and a switch for the clamp pass
+    inf(on = true) {
+      if (!this._inf) {
+        this._inf = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(1e6, 1e6, 1e6) }));
+        this._nan = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.ShaderMaterial({ uniforms: { z: { value: 0 } }, vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float z; void main(){ gl_FragColor = vec4(vec3(z / z), 1.0); }' }));
+        scene.add(this._nan);
+        scene.add(this._inf);
+      }
+      this._inf.position.set(0, 2.5, WORD_Z + 1.5);
+      this._nan.position.set(0.3, 2.5, WORD_Z + 1.5);
+      this._inf.visible = on === true || on === 'inf';
+      this._nan.visible = on === true || on === 'nan';
+    },
+    sanitize: (on) => (pipeline.composer.passes[1].enabled = on),
     cam(px, py, pz, tx, ty, tz) {
       camera.position.set(px, py, pz);
       camera.lookAt(tx, ty, tz);
       camera.updateMatrixWorld();
     },
-    extras: () => ({ chicks, catcherMan, mower, coon, horse, otherW, stuckBalls, eggBalls, kiss: state.kiss, tarpP: state.tarpP, heapN: state.heapN, hoardN: state.hoardN }),
+    extras: () => ({ chicks, thrownCatchers, mower, coon, horse, otherW, stuckBalls, eggBalls, kiss: state.kiss, tarpP: state.tarpP, heapN: state.heapN, hoardN: state.hoardN }),
     endEvent: () => endEvent(),
     get evt() {
       return state.evt;

@@ -22,7 +22,7 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **The other Wouter De Backer**: a different guy with the same name, who loves it. Every hit shows his name and makes him happier. Sometimes both of them show up at once.
   - **Egg mode**: you throw eggs. They crack on the letters. Eggs that miss hatch, and the chicks wander the field for the rest of the game.
   - **Honey mode**: you throw honey jars. A letter hit by one gets sticky, and every ball after that sticks where it hits, until the letter shatters.
-  - **Throw the catcher**: the catcher curls up and you throw him. He gets up and walks back to the plate, and then you can throw him again.
+  - **Throw the catcher**: you throw the whole catcher. He tumbles through the air with his arms and legs going, lands on his back, then sits up where he landed.
   - **Seventh-inning stretch**: the crowd stands up and stretches, the letters stretch too, and the organ plays a waltz on A and C.
   - **Rain delay**: it rains, a tarp gets pulled over the word, and the crowd does the wave.
   - **Kiss cam**: the video board switches from its live TV angle to the kiss cam, which finds two letters next to each other. The crowd waits for them to kiss.

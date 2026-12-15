@@ -72,6 +72,21 @@ export function createEnvironment(renderer, scene) {
   return env;
 }
 
+// A pixel that overflowed the half-float buffer (a razor-thin highlight) or went NaN would be smeared
+// across the whole frame by the bloom, flashing it black. Clamp it here, before the bloom sees it.
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      if (any(isnan(c)) || c.r != c.r || c.g != c.g || c.b != c.b) c = vec3(0.0);
+      if (any(isinf(c))) c = vec3(24.0);
+      gl_FragColor = vec4(clamp(c, 0.0, 24.0), 1.0);
+    }`,
+};
+
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uVig: { value: 0.3 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -94,6 +109,7 @@ export function createPipeline(renderer, scene, camera) {
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new ShaderPass(SanitizeShader));
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.32, 0.4, 1.6);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
