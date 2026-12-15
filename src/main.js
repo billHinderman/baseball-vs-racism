@@ -524,6 +524,10 @@ function projectileKind() {
   if (state.evt?.name === 'egg') return 'egg';
   if (state.evt?.name === 'honey') return 'honey';
   if (state.evt?.name === 'catcher') return 'catcher';
+  if (state.evt?.name === 'beach') return 'beach';
+  if (state.evt?.name === 'tshirt') return 'tshirt';
+  if (state.evt?.name === 'melon') return 'melon';
+  if (state.evt?.name === 'throwfan' && fanSurf.mode === 'ready') return 'throwfan';
   if (state.word === 'R') return 'r';
   if (state.ram) return 'ram';
   if (state.hoops) return 'hoop';
@@ -533,6 +537,10 @@ function makeProjectile(kind) {
   if (kind === 'egg') return makeEgg();
   if (kind === 'honey') return makeHoneyJar();
   if (kind === 'catcher') return makeThrownCatcher();
+  if (kind === 'beach') return makeBeachBall();
+  if (kind === 'tshirt') return makeShirtRoll();
+  if (kind === 'melon') return makeMelon();
+  if (kind === 'throwfan') return makeThrownFan();
   if (kind === 'sandwich') return makeSandwich(1);
   if (kind === 'sandwich2') {
     const g = makeSandwich(2);
@@ -686,6 +694,7 @@ function aimPoint(ndc, out) {
   raycaster.setFromCamera(ndc, camera);
   const targets = letters.filter((l) => l.alive).map((l) => l.mesh);
   if (sun.visible && state.sunT > 0.6) targets.push(sunBody);
+  if (evtIs('capshuffle')) targets.push(jumbo.children[1]);
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (hit) return out.copy(hit.point);
   aimPlane.constant = -(WORD_Z + 0.45);
@@ -809,7 +818,7 @@ function throwBall(power, target) {
   // spin that matches the pitch: backspin, topspin, or sideways
   const back = new THREE.Vector3().crossVectors(vel, UP).normalize();
   const spinAxis = { fastball: back, changeup: back.clone().multiplyScalar(-1), curveball: back.clone().negate(), slider: UP.clone(), sinker: back.clone().negate().add(UP).normalize() }[state.call];
-  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk, pitch: state.call, rest: false, kind, r: ({ hoop: HOOP_R, sandwich: SANDWICH_R, sandwich2: SANDWICH_R * 2, egg: EGG_R, honey: HONEY_R, catcher: CATCHER_R }[kind] || BALL_R) * (cm ? CM_SCALE : 1), dmgMul: kind === 'sandwich2' ? 2 : 1, straight: state.straight, prevCz: Infinity, rc, prevY: origin.y, wasLive: true, didHit: false });
+  balls.push({ mesh, pos: origin, vel, live: true, heater: power >= HEATER, spinAxis, spin: state.call === 'changeup' ? 12 : 45, spent: 0, age: 0, t: 0, brk, pitch: state.call, rest: false, kind, r: ({ hoop: HOOP_R, sandwich: SANDWICH_R, sandwich2: SANDWICH_R * 2, egg: EGG_R, honey: HONEY_R, catcher: CATCHER_R, beach: BEACH_R, tshirt: 0.16, melon: MELON_R * 1.1, throwfan: CATCHER_R }[kind] || BALL_R) * (cm ? CM_SCALE : 1), dmgMul: { sandwich2: 2, beach: 0, tshirt: 0 }[kind] ?? 1, tgt: tgt.clone(), straight: state.straight, prevCz: Infinity, rc, prevY: origin.y, wasLive: true, didHit: false });
 
   afterThrow(balls[balls.length - 1]);
   sfx.whoosh(power * (P.speed / SPEED_MAX));
@@ -939,7 +948,15 @@ function hitLetter0(L, ball, lp) {
   stats.hits++;
   updateHud();
   if (state.word === 'C' && L.ch === 'C' && !ball.heater) return playC(L, local, contact);
-  const dmg = (ball.heater ? 2 : 1) * (ball.dmgMul || 1) * (evtIs('francis') ? 2 : 1);
+  const dmg = (ball.heater ? 2 : 1) * (ball.dmgMul ?? 1) * (evtIs('francis') ? 2 : 1);
+  if (dmg === 0) {
+    // soft things just bounce off
+    L.wobble = 0.25;
+    L.recoilV -= speed * 0.06;
+    sfx.bounce(speed, true);
+    crowd.excite(0.3, 0.4);
+    return;
+  }
   onHitWord(L, L.hp - dmg <= 0);
   wouterHit(contact);
   L.hp -= dmg;
@@ -960,7 +977,7 @@ function hitLetter0(L, ball, lp) {
     spawnChips(L, contact, n, ball.heater ? 12 : 8);
     sfx.cheer(0.45, 1.6);
     crowd.excite(0.5, 0.6);
-    const label = wouterOn() || otherOn() ? ' ' : { ram: pick(['+16 GB!', 'DDR5!', 'MORE RAM!']), r: 'R!', hoop: pick(['BRICK!', 'OFF THE RIM!', 'BOARDS!']), sandwich: 'SPLAT!', sandwich2: 'SPLAT!' }[ball.kind];
+    const label = wouterOn() || otherOn() || thirdOn() ? ' ' : { ram: pick(['+16 GB!', 'DDR5!', 'MORE RAM!']), r: 'R!', hoop: pick(['BRICK!', 'OFF THE RIM!', 'BOARDS!']), sandwich: 'SPLAT!', sandwich2: 'SPLAT!' }[ball.kind];
     pop(label ? label : ball.heater ? (ball.pitch === 'fastball' ? 'HEATER!' : 'MAX POWER!') : pick(['CRACK!', 'THWACK!', 'DENT!', 'BONK!']), contact, ball.heater ? 'hot' : '');
   } else {
     shatterLetter(L, contact, ballVel);
@@ -2669,7 +2686,7 @@ const lerpAngle = (a, b, k) => {
   const d = ((((b - a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
   return a + d * k;
 };
-const NO_GRAB = new Set(['egg', 'catcher', 'honey', 'sandwich', 'sandwich2']);
+const NO_GRAB = new Set(['egg', 'catcher', 'honey', 'sandwich', 'sandwich2', 'beach', 'tshirt', 'melon', 'throwfan']);
 // balls lying around on the field that visitors can pick up or push
 function pileBalls() {
   return balls.filter((b) => b.rest && b.mesh.visible && !b.stuck && !b.carried && !b.pushed && !b.hoarded && !b.flying && !NO_GRAB.has(b.kind) && !inPed(b.pos.x, b.pos.z) && Math.abs(b.pos.x) < 12.5 && b.pos.z < 7 && b.pos.y < 3 && stadium.floorAt(b.pos.x, b.pos.z, b.pos.y) === null);
@@ -3387,10 +3404,12 @@ function updateOther(dt) {
 // hits on the word show the name; one guy hates it, the other loves it
 function wouterHit(contact) {
   const w = wouterOn(),
-    o = otherOn();
-  if (!w && !o) return;
+    o = otherOn(),
+    th = thirdOn();
+  if (!w && !o && !th) return;
   if (w) angerWouter(0.17, null);
   if (o) joyOther(0.17);
+  if (th) thirdShrug();
   pop('WOUTER DE BACKER', contact.clone().add(tmpV2.set(0, 0.8, 0)), 'big');
 }
 
@@ -4243,9 +4262,12 @@ function updateKiss(dt) {
   const on = evtIs('kisscam');
   // centered on narrow phones, off to the right on wide screens
   const narrow = camera.aspect < 1;
-  const ja = narrow ? 0 : 0.4,
+  // it comes down a little for the cap shuffle, so the caps are in reach
+  state.capK = clamp((state.capK || 0) + (evtIs('capshuffle') ? dt / 1.5 : -dt / 1.5), 0, 1);
+  const ck = easeInOut(state.capK);
+  const ja = narrow ? 0 : 0.4 - 0.1 * ck,
     jr = 27.6;
-  jumbo.position.set(Math.sin(ja) * jr, narrow ? 19.2 : 18.4, WORD_Z - Math.cos(ja) * jr);
+  jumbo.position.set(Math.sin(ja) * jr, (narrow ? 19.2 : 18.4) - 2.6 * ck, WORD_Z - Math.cos(ja) * jr);
   jumbo.rotation.y = -ja;
   jumboOverlayMat.map = state.kiss && on ? kissOverlayTex : scoreTex;
   drawScoreBug();
@@ -4296,7 +4318,8 @@ function updateKiss(dt) {
   if (K.broken && on && state.evt.t > 1) endEvent();
 }
 function preRender() {
-  // the board refreshes every other frame
+  // the board refreshes every other frame (and shows the cap shuffle instead of a feed)
+  if (evtIs('capshuffle')) return;
   if (boardFrame++ % 2 && !TEST) return;
   const K = state.kiss;
   const t = state.t;
@@ -4383,6 +4406,7 @@ EVENT_FX.wouter.exit = function () {
 
 // --- Hooks the rest of the game calls ---
 function afterThrow(b) {
+  afterThrowMore(b);
   if (b.kind === 'egg') eggBalls.push(b);
   if (b.kind === 'catcher') {
     b.ph = rand(0, 6.28);
@@ -4392,6 +4416,7 @@ function afterThrow(b) {
   }
 }
 function afterHit(L, b, lp) {
+  if (stache && (L === stache.a || L === stache.b)) knockStache(b.vel);
   // a hit near the top of a letter knocks its hat off too
   if (L.hat && L.hat.userData.fall >= 1 && lp.y > L.hatSpot.y - 0.45 && Math.abs(lp.x - L.hatSpot.x) < 0.6) knockHat(L, tmpV2.set(rand(-1, 1), 2, -3));
   if (b.kind === 'egg' && !b.cracked) return crackEggOn(L, b, lp);
@@ -4416,6 +4441,13 @@ function bounceOffSphere(b, c, r) {
   return true;
 }
 function extraCollide(b) {
+  if (evtIs('capshuffle') && cap.phase === 'wait' && b.live && capHit(b)) return;
+  if (thirdW.visible && !thirdW.leaving && b.live && b.pos.distanceTo(tmpV2.set(thirdW.position.x, 1.4, thirdW.position.z)) < 0.6 + b.r) {
+    b.vel.multiplyScalar(-0.3);
+    b.live = false;
+    b.didHit = true;
+    thirdShrug();
+  }
   if (tarp.visible && collideBox(b.pos, b.vel, b.r, tarpBox, 0.25, 0.7)) {
     b.live = false;
     sfx.bounce(b.vel.length());
@@ -4542,6 +4574,1173 @@ function updateExtras(dt) {
     }
   }
   updateAmbient(dt);
+  updateMore(dt);
+}
+
+
+// ===========================================================================
+// Even more: beach balls, T-shirts, thrown fans, watermelons, a mustache, a pigeon, nerves,
+// a field invader, seagulls, a third Wouter, a pretzel, a blackout, bobbleheads, a cap shuffle,
+// and fans who throw your balls back.
+// ===========================================================================
+Object.assign(EVENTS, {
+  beach: { title: 'BEACH BALL', sub: '', dur: 24 },
+  tshirt: { title: 'T-SHIRT CANNON', sub: '', dur: 24 },
+  throwfan: { title: 'THROW A FAN', sub: '', dur: 32 },
+  melon: { title: 'WATERMELON', sub: '', dur: 24 },
+  outage: { title: 'POWER OUTAGE', sub: '', dur: 24 },
+  bobble: { title: 'BOBBLEHEAD NIGHT', sub: '', dur: 24 },
+  capshuffle: { title: 'CAP SHUFFLE', sub: 'Throw at the cap with the ball under it.', dur: 36 },
+  thirdwouter: { title: 'WOUTER DE BACKER', sub: 'No opinion about his name.', dur: 26 },
+});
+const onField = (x, z) => stadium.floorAt(x, z, 0) === null && Math.abs(x) < 12 && z < 8;
+const rndColor = (list) => new THREE.Color(pick(list));
+const SHIRTS = [0x1b2a4a, 0xb3202e, 0xf2f2ee, 0x2f6b3a, 0xe3c23a, 0x4a4f57, 0x7ab4e0, 0xd9772b];
+const SKINS = [0xf3d0b0, 0xe8b98f, 0xd9a074, 0xc68642, 0xa86b3c, 0x8d5524, 0x6b4226, 0x3b2219];
+const HAIRS = [0x120d0a, 0x3b2618, 0x5a3a22, 0xb8925a, 0x9a9a9a, 0x7a3a1e];
+// any makeHuman person, wrapped so applyPose (and the thrown-person code) can move them
+function poseable(h, scale = 0.79) {
+  h.root.scale.setScalar(scale);
+  h.root.traverse((o) => (o.castShadow = true));
+  h.root.userData = { hips: h.hips, torso: h.torso, head: h.head, arms: h.arms, legs: h.legs, pose: { hipY: 1.12, torso: 0, thigh: [0, 0], knee: [0, 0], arm: [0, 0], armZ: [0.12, 0.12], splay: 0 } };
+  return h.root;
+}
+const randomFan = (extra = {}) => makeHuman({ skin: pick(SKINS), shirt: pick(SHIRTS), pants: pick([0x2c3e60, 0x34465f, 0x232a36, 0xa58c62, 0x1e1e1e]), hair: pick(HAIRS), hairStyle: pick(['short', 'side', 'curly', 'bald', 'short']), sleeves: Math.random() < 0.6 ? 'short' : 'long', mood: pick(['neutral', 'happy']), fabricNormal: clothN, ...extra });
+// running, for people who run: legs and arms swing, a forward lean
+function runPose(fig, ph, amt = 1) {
+  const s = Math.sin(ph);
+  applyPose(fig, { hipY: 1.08 + Math.abs(Math.cos(ph)) * 0.05, torso: 0.22 * amt, thigh: [s * 0.95 * amt, -s * 0.95 * amt], knee: [Math.max(0, -s) * 1.3 * amt + 0.2, Math.max(0, s) * 1.3 * amt + 0.2], arm: [-s * 0.9 * amt, s * 0.9 * amt], armZ: [0.15, 0.15], splay: 0 }, 1);
+}
+const LIE_DOWN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+
+// --- Beach ball: huge, light and floaty; the crowd bats it around the stands ---
+const BEACH_R = 0.55;
+const beachGeo = (() => {
+  const g = new THREE.SphereGeometry(BEACH_R, 48, 32);
+  const cols = [0xd8282a, 0xf4f1e8, 0x1f5ec2, 0xf2c21a, 0xf4f1e8, 0x2a9a46].map((c) => new THREE.Color(c));
+  const p = g.attributes.position;
+  const ca = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / BEACH_R;
+    let c = cols[Math.floor(((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) % 1) * 6) % 6];
+    if (Math.abs(y) > 0.9) c = cols[1];
+    ca.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(ca, 3));
+  return g;
+})();
+const beachMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+function makeBeachBall() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(beachGeo, beachMat);
+  m.castShadow = true;
+  g.add(m);
+  return g;
+}
+const beachBalls = [];
+function updateBeachBalls() {
+  for (const b of beachBalls) {
+    const floor = stadium.floorAt(b.pos.x, b.pos.z, b.pos.y);
+    if (floor === null || b.vel.y > 0.5 || b.pos.y - floor > b.r + 0.12 || (b.batT ?? -9) > state.t - 0.4) continue;
+    // in the stands: somebody bats it up again
+    const dz = b.pos.z - WORD_Z;
+    const R = Math.hypot(b.pos.x, dz) || 1;
+    const rx = b.pos.x / R,
+      rz = dz / R;
+    b.vel.set(rz * rand(-3, 3) + rx * rand(-0.6, 1.1), rand(5.5, 7.5), -rx * rand(-3, 3) + rz * rand(-0.6, 1.1));
+    b.rest = false;
+    b.live = false;
+    b.age = 0;
+    b.batT = state.t;
+    crowd.act(b.pos);
+    crowd.excite(0.3, 0.6);
+    sfx.bounce(6, true);
+  }
+}
+
+// --- T-shirt cannon: rolled shirts fired at the stands ---
+const shirtGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.42, 20).rotateZ(Math.PI / 2);
+const bandGeo = new THREE.TorusGeometry(0.113, 0.012, 6, 20).rotateY(Math.PI / 2);
+const bandMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 });
+const shirtMats = [0x1b2a4a, 0xb3202e, 0xf2f2ee].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, normalMap: clothN }));
+function makeShirtRoll() {
+  const g = new THREE.Group();
+  const mat = pick(shirtMats);
+  const roll = new THREE.Mesh(shirtGeo, mat);
+  roll.castShadow = true;
+  g.add(roll);
+  for (const x of [-0.1, 0.1]) {
+    const b = new THREE.Mesh(bandGeo, bandMat);
+    b.position.x = x;
+    g.add(b);
+  }
+  g.userData.mat = mat;
+  return g;
+}
+function makeCannon() {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.35, metalness: 0.8 });
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.9, 24, 1, true).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.35, metalness: 0.8, side: THREE.DoubleSide }));
+  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.3, 4, 12).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.4, metalness: 0.3 }));
+  tank.position.set(0, -0.17, 0.15);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.08), metal);
+  grip.position.set(0, -0.2, 0.32);
+  const peek = makeShirtRoll();
+  peek.rotation.y = Math.PI / 2;
+  peek.position.z = -0.3;
+  g.add(tube, tank, grip, peek);
+  return g;
+}
+const shirtOutline = (() => {
+  const s = new THREE.Shape();
+  [
+    [-0.18, -0.3],
+    [0.18, -0.3],
+    [0.18, 0.12],
+    [0.32, 0.04],
+    [0.38, 0.16],
+    [0.2, 0.3],
+    [0.08, 0.3],
+    [0, 0.25],
+    [-0.08, 0.3],
+    [-0.2, 0.3],
+    [-0.38, 0.16],
+    [-0.32, 0.04],
+    [-0.18, 0.12],
+  ].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+  return new THREE.ExtrudeGeometry(s, { depth: 0.015, bevelEnabled: false }).rotateX(-Math.PI / 2);
+})();
+const shirts = [];
+function updateShirts() {
+  for (const b of shirts) {
+    if (b.done || b.live) continue;
+    const floor = stadium.floorAt(b.pos.x, b.pos.z, b.pos.y);
+    if (floor !== null) {
+      // caught in the stands
+      b.done = true;
+      b.rest = true;
+      b.mesh.visible = false;
+      crowd.act(b.pos);
+      crowd.excite(0.8, 1.2);
+      sfx.cheer(0.6, 1.4);
+    } else if (b.rest || (b.pos.y < b.r + 0.02 && b.vel.length() < 1)) {
+      // on the field it unrolls
+      b.done = true;
+      b.rest = true;
+      b.mesh.visible = false;
+      const flat = new THREE.Mesh(shirtOutline, b.mesh.userData.mat);
+      flat.position.set(b.pos.x, groundAt(b.pos.x, b.pos.z) + 0.012, b.pos.z);
+      flat.rotation.y = rand(0, 6.28);
+      flat.receiveShadow = true;
+      scene.add(flat);
+    }
+  }
+}
+
+// --- Watermelon: bursts into rind, flesh and seeds ---
+const MELON_R = 0.3;
+const melonTex = canvasTex(512, 256, (ctx, w, h) => {
+  ctx.fillStyle = '#5f9a3a';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#1f4f1c';
+  for (let i = 0; i < 16; i++) {
+    const x = (i / 16) * w;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    for (let y = 0; y <= h; y += 8) ctx.lineTo(x + Math.sin(y * 0.08 + i) * 6 + 4, y);
+    for (let y = h; y >= 0; y -= 8) ctx.lineTo(x + Math.sin(y * 0.08 + i) * 6 + 18, y);
+    ctx.fill();
+  }
+});
+const melonMat = new THREE.MeshStandardMaterial({ map: melonTex, roughness: 0.35 });
+const melonGeo = new THREE.SphereGeometry(1, 40, 24).scale(MELON_R * 1.2, MELON_R * 0.9, MELON_R * 0.9);
+const rindMat = new THREE.MeshStandardMaterial({ color: 0x2f6a2a, roughness: 0.4 });
+const fleshMat = new THREE.MeshStandardMaterial({ color: 0xe8384a, roughness: 0.55 });
+const seedMat = new THREE.MeshStandardMaterial({ color: 0x120c08, roughness: 0.2 });
+const chunkGeoM = new THREE.DodecahedronGeometry(0.08, 0);
+const seedGeo = new THREE.SphereGeometry(0.012, 6, 4).scale(1, 0.6, 1.7);
+function makeMelon() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(melonGeo, melonMat);
+  m.castShadow = true;
+  g.add(m);
+  return g;
+}
+function burstMelon(b) {
+  b.splatted = true;
+  b.rest = true;
+  b.mesh.visible = false;
+  const at = b.pos.clone();
+  const piece = (geo, mat, s, speed) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(at);
+    m.scale.setScalar(s);
+    m.castShadow = true;
+    scene.add(m);
+    debris.push({ mesh: m, vel: b.vel.clone().multiplyScalar(0.15).add(new THREE.Vector3(rand(-1, 1), rand(0.6, 1.6), rand(-1, 1)).multiplyScalar(speed)), ang: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(8), r: 0.05 * s, kind: 'food', sleeping: false });
+  };
+  for (let i = 0; i < 9; i++) piece(chunkGeoM, rindMat, rand(0.8, 1.5), 3);
+  for (let i = 0; i < 9; i++) piece(chunkGeoM, fleshMat, rand(0.7, 1.3), 3.5);
+  for (let i = 0; i < 24; i++) piece(seedGeo, seedMat, 1, 4);
+  spawnDust(at, 8, 1.2, 0xe8384a);
+  sfx.squelch();
+}
+
+// --- Throw a fan: the crowd passes someone down to the front row, then tosses them to you ---
+const fanSurf = { mode: 'idle', t: 0, fig: null };
+const surfQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + 0.55);
+function makeThrownFan() {
+  const wrap = new THREE.Group();
+  const fig = poseable(randomFan());
+  fig.position.y = -0.95;
+  wrap.add(fig);
+  wrap.userData.fig = fig;
+  return wrap;
+}
+function startSurf() {
+  const phi = rand(-0.6, 0.6);
+  const fig = poseable(randomFan({ shirt: pick([0xf2c21a, 0xff7a1a, 0xe8384a, 0xf2f2ee, 0x3fb0e8]) }));
+  const wrap = new THREE.Group();
+  fig.position.y = -0.95;
+  wrap.add(fig);
+  wrap.userData.fig = fig;
+  scene.add(wrap);
+  applyPose(fig, SPRAWL, 1);
+  Object.assign(fanSurf, { mode: 'surf', t: 0, wrap, phi, actT: 0 });
+}
+function updateFanSurf(dt) {
+  const s = fanSurf;
+  if (s.mode === 'idle' && evtIs('throwfan')) startSurf();
+  if (s.mode === 'surf') {
+    s.t += dt;
+    const k = Math.min(1, s.t / 3.2);
+    const R = 22 - k * 8.4;
+    const floor = stadium.floorAt(Math.sin(s.phi) * R, WORD_Z - Math.cos(s.phi) * R, 5) ?? 1.1;
+    s.wrap.position.set(Math.sin(s.phi) * R, floor + 3.0 + Math.sin(s.t * 9) * 0.06, WORD_Z - Math.cos(s.phi) * R);
+    // feet first, leaning back on the crowd's hands so you can see them coming
+    s.wrap.quaternion.setFromAxisAngle(UP, -s.phi).multiply(surfQ);
+    s.wrap.rotateY(Math.sin(s.t * 3) * 0.15);
+    s.wrap.scale.setScalar(1.3);
+    // hands go up under them as they pass
+    s.actT -= dt;
+    if (s.actT <= 0) {
+      s.actT = 0.08;
+      for (const o of [-0.9, 0, 0.9]) crowd.act(tmpV.set(s.wrap.position.x + o * Math.cos(s.phi) + rand(-0.4, 0.4), floor, s.wrap.position.z + o * Math.sin(s.phi) + rand(-0.6, 0.6)));
+    }
+    if (k >= 1) {
+      s.mode = 'toss';
+      s.t = 0;
+      s.from = s.wrap.position.clone();
+      crowd.excite(0.6, 1);
+    }
+  } else if (s.mode === 'toss') {
+    // tossed out of the front row, over the field, into your hands
+    s.t += dt;
+    const k = Math.min(1, s.t / 0.9);
+    held.getWorldPosition(tmpV2);
+    s.wrap.position.lerpVectors(s.from, tmpV2, easeInOut(k));
+    s.wrap.position.y += Math.sin(Math.PI * k) * 4;
+    s.wrap.rotateX(dt * 6);
+    s.wrap.scale.setScalar(1.3 - 0.85 * k);
+    if (k >= 1) {
+      scene.remove(s.wrap);
+      s.mode = 'ready';
+      state.heldAppear = 0;
+      setHeldLook();
+    }
+  }
+}
+
+// --- The mustache: stuck across two letters, until a hit knocks it off ---
+let stache = null;
+const stacheGeo = (() => {
+  const s = new THREE.Shape();
+  s.moveTo(0, 0.12);
+  s.bezierCurveTo(0.3, 0.32, 0.75, 0.25, 0.95, 0.02);
+  s.bezierCurveTo(1.12, -0.14, 1.32, 0.04, 1.3, 0.24);
+  s.bezierCurveTo(1.42, 0.05, 1.22, -0.36, 0.86, -0.2);
+  s.bezierCurveTo(0.6, -0.08, 0.28, -0.18, 0, -0.04);
+  s.bezierCurveTo(-0.28, -0.18, -0.6, -0.08, -0.86, -0.2);
+  s.bezierCurveTo(-1.22, -0.36, -1.42, 0.05, -1.3, 0.24);
+  s.bezierCurveTo(-1.32, 0.04, -1.12, -0.14, -0.95, 0.02);
+  s.bezierCurveTo(-0.75, 0.25, -0.3, 0.32, 0, 0.12);
+  return new THREE.ExtrudeGeometry(s, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 4, curveSegments: 24 });
+})();
+const stacheMat = new THREE.MeshStandardMaterial({ color: 0x15100c, roughness: 0.75, normalMap: clothN, normalScale: new THREE.Vector2(1.2, 1.2) });
+function stickStache() {
+  const pairs = kissPairs();
+  if (!pairs.length) return;
+  const i = pick(pairs);
+  const a = letters[i],
+    b = letters[i + 1];
+  const m = new THREE.Mesh(stacheGeo, stacheMat);
+  m.castShadow = true;
+  m.position.set((a.rest.x + b.rest.x) / 2, Math.min(a.rest.y, b.rest.y) - 0.05, Math.max(a.front, b.front) + 0.04);
+  m.scale.setScalar(0.01);
+  wordGroup.add(m);
+  stache = { m, a, b, t: 0 };
+  sfx.splat(false);
+}
+function knockStache(v) {
+  if (!stache) return;
+  const m = stache.m;
+  stache = null;
+  scene.attach(m);
+  debris.push({ mesh: m, vel: (v ? v.clone().multiplyScalar(0.25) : new THREE.Vector3()).add(new THREE.Vector3(rand(-1, 1), 2.5, 1.5)), ang: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(5), r: 0.06, kind: 'hat', sleeping: false });
+}
+function updateStache(dt) {
+  if (!stache) return;
+  stache.t += dt;
+  const k = Math.min(1, stache.t / 0.35);
+  stache.m.scale.setScalar(Math.max(0.01, k < 1 ? easeOutBack(k) : 1));
+  if (!stache.a.alive || !stache.b.alive) knockStache(null);
+}
+
+// --- A pigeon on a letter ---
+const pigeon = new THREE.Group();
+pigeon.on = false;
+const pigeonWings = [];
+let pigeonHead;
+{
+  const grey = new THREE.MeshPhysicalMaterial({ color: 0x8b909a, roughness: 0.9, sheen: 0.6, sheenColor: new THREE.Color(0xcfd6e0) });
+  const darkG = new THREE.MeshPhysicalMaterial({ color: 0x5c616b, roughness: 0.85, sheen: 0.5, sheenColor: new THREE.Color(0xa0a8b4) });
+  const neck = new THREE.MeshPhysicalMaterial({ color: 0x4d6a58, roughness: 0.4, iridescence: 1, iridescenceIOR: 1.6, sheen: 0.4, sheenColor: new THREE.Color(0x8a5aa8) });
+  const add = (geo, mat, x, y, z, parent = pigeon) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  add(new THREE.SphereGeometry(1, 20, 14).scale(0.1, 0.09, 0.17), grey, 0, 0.13, 0);
+  add(new THREE.SphereGeometry(1, 16, 12).scale(0.065, 0.07, 0.07), neck, 0, 0.2, 0.1);
+  pigeonHead = new THREE.Group();
+  pigeonHead.position.set(0, 0.26, 0.13);
+  pigeon.add(pigeonHead);
+  add(new THREE.SphereGeometry(0.048, 16, 12), darkG, 0, 0, 0, pigeonHead);
+  const beak = add(new THREE.ConeGeometry(0.012, 0.045, 8).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2a2626, roughness: 0.4 }), 0, -0.01, 0.06, pigeonHead);
+  beak.castShadow = false;
+  for (const sx of [-1, 1]) {
+    add(new THREE.SphereGeometry(0.009, 8, 6), new THREE.MeshStandardMaterial({ color: 0xe05a1a, roughness: 0.1 }), sx * 0.033, 0.012, 0.03, pigeonHead);
+    const w = new THREE.Group();
+    w.position.set(sx * 0.08, 0.17, 0.0);
+    add(new THREE.SphereGeometry(1, 14, 10).scale(0.03, 0.06, 0.16), darkG, sx * 0.02, -0.02, -0.03, w);
+    pigeon.add(w);
+    w.userData.sx = sx;
+    pigeonWings.push(w);
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 6), new THREE.MeshStandardMaterial({ color: 0xc4636a, roughness: 0.6 }), sx * 0.03, 0.035, 0.02);
+  }
+  add(new THREE.BoxGeometry(0.09, 0.015, 0.12), darkG, 0, 0.12, -0.2);
+  pigeon.visible = false;
+  scene.add(pigeon);
+}
+const pigeonLocal = new THREE.Vector3();
+function landPigeon() {
+  const opts = letters.filter((L) => L.alive && !L.hat);
+  if (!opts.length) return;
+  const L = pick(opts);
+  const s = hatSpot(L);
+  Object.assign(pigeon, { on: true, L, mode: 'in', t: 0, from: new THREE.Vector3(rand(-10, 10), 22, WORD_Z - 30), stay: rand(18, 32) });
+  pigeon.local = new THREE.Vector3(s.x, s.y + 0.02, 0);
+  pigeon.visible = true;
+}
+function pigeonFlyOff() {
+  if (!pigeon.on || pigeon.mode === 'out') return;
+  pigeon.mode = 'out';
+  pigeon.t = 0;
+  pigeon.from = pigeon.position.clone();
+  pigeon.to = new THREE.Vector3(rand(-14, 14), 24, WORD_Z - 34);
+  sfx.flap?.();
+}
+function updatePigeon(dt) {
+  if (!pigeon.on) return;
+  pigeon.t += dt;
+  const flap = pigeon.mode !== 'perch';
+  for (const w of pigeonWings) w.rotation.z = flap ? w.userData.sx * (0.3 + Math.sin(pigeon.t * 28) * 0.9) : w.userData.sx * 0.05;
+  if (pigeon.mode === 'in' || pigeon.mode === 'perch') {
+    if (!pigeon.L.alive) return pigeonFlyOff();
+    pigeon.L.mesh.updateMatrixWorld();
+    const perch = pigeon.L.mesh.localToWorld(pigeonLocal.copy(pigeon.local));
+    if (pigeon.mode === 'in') {
+      const k = Math.min(1, pigeon.t / 2.4);
+      pigeon.position.lerpVectors(pigeon.from, perch, easeOut(k));
+      pigeon.lookAt(perch.x, pigeon.position.y, perch.z + 0.001);
+      if (k >= 1) {
+        pigeon.mode = 'perch';
+        pigeon.t = 0;
+        sfx.coo();
+      }
+    } else {
+      pigeon.position.copy(perch);
+      pigeon.rotation.set(0, Math.sin(pigeon.t * 0.6) * 1.2, 0);
+      pigeonHead.rotation.x = Math.max(0, Math.sin(pigeon.t * 9)) * 0.8 * (Math.sin(pigeon.t * 0.7) > 0.3 ? 1 : 0);
+      if (Math.random() < dt * 0.3) sfx.coo();
+      if (pigeon.t > pigeon.stay) pigeonFlyOff();
+      // anything coming its way and it's gone
+      for (const b of balls) if (b.live && b.pos.distanceTo(pigeon.position) < 4.5) pigeonFlyOff();
+    }
+  } else if (pigeon.mode === 'out') {
+    const k = Math.min(1, pigeon.t / 2.2);
+    pigeon.position.lerpVectors(pigeon.from, pigeon.to, easeInOut(k));
+    pigeon.position.y += Math.sin(Math.PI * k) * 1.5;
+    pigeon.lookAt(pigeon.to);
+    if (k >= 1) {
+      pigeon.on = false;
+      pigeon.visible = false;
+    }
+  }
+}
+
+// --- Nerves: the letters tremble and sweat while you wind up a max-power throw ---
+const sweatMat = new THREE.MeshStandardMaterial({ color: 0xcfe9ff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.75, envMapIntensity: 2 });
+const sweatGeo = new THREE.SphereGeometry(0.036, 10, 8).scale(1, 1.35, 0.6);
+const drops = [];
+state.nerves = 0;
+function updateSweat(dt) {
+  state.nerves = state.charging ? clamp((state.power - 0.55) / 0.4, 0, 1) : Math.max(0, state.nerves - dt * 3);
+  const k = state.nerves;
+  if (k > 0 && drops.length < 140) {
+    let n = Math.floor(k * 34 * dt + Math.random());
+    while (n-- > 0) {
+      const L = pick(letters);
+      if (!L.alive) continue;
+      const x = rand(-L.size.x / 2, L.size.x / 2),
+        y = rand(0, L.size.y / 2);
+      if (!insideLetter(L, x, y)) continue;
+      const d = new THREE.Mesh(sweatGeo, sweatMat);
+      d.position.set(x, y, L.front + 0.025);
+      d.scale.setScalar(rand(0.6, 1.3));
+      L.mesh.add(d);
+      drops.push({ d, L, v: rand(0.2, 0.5) });
+    }
+  }
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const o = drops[i];
+    o.v += dt * 0.8;
+    o.d.position.y -= o.v * dt;
+    if (!o.L.alive || !insideLetter(o.L, o.d.position.x, o.d.position.y - 0.04)) {
+      // it runs off the letter and falls
+      scene.attach(o.d);
+      debris.push({ mesh: o.d, vel: new THREE.Vector3(0, -0.5, 0.3), ang: new THREE.Vector3(), r: 0.02, kind: 'chip', life: 0.7, baseScale: o.d.scale.clone(), sleeping: false });
+      drops.splice(i, 1);
+    }
+  }
+}
+
+// --- A field invader, and the security that tackles him ---
+const invader = { on: false };
+function makeGuard() {
+  const h = makeHuman({ skin: pick(SKINS), shirt: 0xe6c21a, sleeves: 'long', pants: 0x1c1c1f, hair: pick(HAIRS), hairStyle: 'short', collar: false, fabricNormal: clothN });
+  const back = canvasTex(256, 96, (ctx, w, hh) => {
+    ctx.fillStyle = '#e6c21a';
+    ctx.fillRect(0, 0, w, hh);
+    ctx.fillStyle = '#111';
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SECURITY', w / 2, 62);
+  });
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.13), new THREE.MeshStandardMaterial({ map: back, roughness: 0.8 }));
+  p.position.set(0, 0.46, -0.142);
+  p.rotation.y = Math.PI;
+  h.torso.add(p);
+  return poseable(h, 1);
+}
+function startInvader() {
+  const phi = rand(-0.85, 0.85);
+  const runner = poseable(randomFan({ mood: 'happy' }), 1);
+  scene.add(runner);
+  const start = new THREE.Vector3(Math.sin(phi) * (WALL_R + 1.0), 1.1, WORD_Z - Math.cos(phi) * (WALL_R + 1.0));
+  runner.position.copy(start);
+  runner.rotation.y = Math.atan2(-start.x, -(start.z - WORD_Z));
+  Object.assign(invader, { on: true, mode: 'hop', t: 0, runner, start, land: new THREE.Vector3(Math.sin(phi) * (WALL_R - 1.0), 0, WORD_Z - Math.cos(phi) * (WALL_R - 1.0)), guards: [], path: [], ph: 0 });
+  crowd.excite(0.7, 2);
+  sfx.cheer(0.7, 2);
+}
+const fieldSpot = () => {
+  for (let i = 0; i < 20; i++) {
+    const v = new THREE.Vector3(rand(-9, 9), 0, WORD_Z + rand(-4, 9));
+    if (!inPed(v.x, v.z, 1) && Math.hypot(v.x, v.z - WORD_Z) < WALL_R - 1.5) return v;
+  }
+  return new THREE.Vector3(0, 0, WORD_Z + 5);
+};
+function updateInvader(dt) {
+  const I = invader;
+  if (!I.on) return;
+  I.t += dt;
+  const r = I.runner;
+  if (I.mode === 'hop') {
+    // over the padded wall and onto the field
+    const k = Math.min(1, I.t / 0.8);
+    r.position.lerpVectors(I.start, I.land, k);
+    r.position.y = (1 - k) * 1.1 + Math.sin(Math.PI * k) * 1.1;
+    applyPose(r, { ...POSES.stand, thigh: [-1.2, -0.4], knee: [1.4, 0.6], arm: [-2.6, -2.4], armZ: [0.5, 0.5] }, 1 - Math.exp(-10 * dt));
+    if (k >= 1) {
+      I.mode = 'run';
+      I.path = [fieldSpot()];
+      sfx.whistle();
+      for (const sx of [-1, 1]) {
+        const g = makeGuard();
+        g.position.set(sx * 15, 0, WORD_Z + rand(2, 7));
+        scene.add(g);
+        I.guards.push({ g, ph: rand(0, 6) });
+      }
+    }
+  } else if (I.mode === 'run') {
+    // zig-zag around the field, arms up
+    I.ph += dt * 13;
+    if (walkAlong(r, I.path, 4.1, dt)) I.path = route(r.position, fieldSpot(), 0.5);
+    runPose(r, I.ph, 1);
+    r.userData.arms.forEach((a) => (a.rotation.x = -2.7 + Math.sin(I.ph) * 0.3));
+    for (const G of I.guards) {
+      G.ph += dt * 13;
+      const p = route(G.g.position, r.position, 0.4);
+      walkAlong(G.g, p, 4.4, dt);
+      runPose(G.g, G.ph, 1);
+      if (G.g.position.distanceTo(r.position) < 0.8 || I.t > 14) {
+        I.mode = 'down';
+        I.t = 0;
+        I.tackler = G.g;
+        sfx.bounce(9);
+        sfx.cheer(1.3, 3);
+        crowd.excite(1.2, 2.5);
+        break;
+      }
+    }
+  } else if (I.mode === 'down') {
+    // flat on the grass, a guard on top of him
+    const k = Math.min(1, I.t / 0.35);
+    r.quaternion.setFromAxisAngle(UP, r.rotation.y).multiply(tmpQ.identity().slerp(LIE_DOWN, k));
+    r.position.y = 0.15 * k;
+    I.tackler.position.lerp(tmpV.copy(r.position).add(tmpV2.set(0.2, 0, 0.1)), 1 - Math.exp(-8 * dt));
+    applyPose(r, SPRAWL, 1 - Math.exp(-8 * dt));
+    applyPose(I.tackler, { ...POSES.squat, arm: [-1.6, -1.6] }, 1 - Math.exp(-6 * dt));
+    for (const G of I.guards)
+      if (G.g !== I.tackler) {
+        G.ph += dt * 13;
+        const arrived = walkAlong(G.g, route(G.g.position, tmpV.copy(r.position).add(tmpV2.set(-0.6, 0, 0.4)), 0.4), 4, dt);
+        if (!arrived) runPose(G.g, G.ph, 1);
+        else applyPose(G.g, POSES.stand, 0.2);
+      }
+    if (I.t > 2.6) {
+      // escorted off
+      I.mode = 'escort';
+      I.t = 0;
+      r.quaternion.setFromAxisAngle(UP, 0);
+      r.position.y = 0;
+      const exit = new THREE.Vector3(r.position.x < 0 ? -16 : 16, 0, r.position.z);
+      I.exit = exit;
+      I.path = route(r.position, exit, 0.4);
+    }
+  } else if (I.mode === 'escort') {
+    I.ph += dt * 6;
+    const done = walkAlong(r, I.path, 1.6, dt);
+    runPose(r, I.ph, 0.4);
+    I.guards.forEach((G, i) => {
+      G.g.position.lerp(tmpV.copy(r.position).add(tmpV2.set(0, 0, i ? 0.55 : -0.55)), 1 - Math.exp(-6 * dt));
+      G.g.rotation.y = r.rotation.y;
+      runPose(G.g, I.ph + i, 0.4);
+    });
+    if (done) {
+      scene.remove(r);
+      I.guards.forEach((G) => scene.remove(G.g));
+      I.on = false;
+    }
+  }
+}
+
+// --- Seagulls: they come for the food on the field ---
+const gulls = [];
+const gullWhite = new THREE.MeshPhysicalMaterial({ color: 0xf2f2ef, roughness: 0.9, sheen: 0.5, sheenColor: new THREE.Color(0xffffff) });
+const gullGrey = new THREE.MeshStandardMaterial({ color: 0x9aa2ad, roughness: 0.85 });
+const gullBlack = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.6 });
+const gullBeak = new THREE.MeshStandardMaterial({ color: 0xe8c23a, roughness: 0.4 });
+function makeGull() {
+  const g = new THREE.Group();
+  const add = (geo, mat, x, y, z, parent = g) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  add(new THREE.SphereGeometry(1, 18, 12).scale(0.11, 0.1, 0.24), gullWhite, 0, 0.2, 0);
+  const head = new THREE.Group();
+  head.position.set(0, 0.32, 0.2);
+  g.add(head);
+  add(new THREE.SphereGeometry(0.065, 14, 10), gullWhite, 0, 0, 0, head);
+  add(new THREE.ConeGeometry(0.016, 0.09, 8).rotateX(Math.PI / 2), gullBeak, 0, -0.01, 0.09, head);
+  for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.009, 6, 5), gullBlack, sx * 0.042, 0.015, 0.03, head);
+  const wings = [-1, 1].map((sx) => {
+    const w = new THREE.Group();
+    w.position.set(sx * 0.08, 0.26, -0.02);
+    add(new THREE.BoxGeometry(0.42, 0.015, 0.17).translate(sx * 0.21, 0, 0), gullGrey, 0, 0, 0, w);
+    add(new THREE.BoxGeometry(0.12, 0.016, 0.12).translate(sx * 0.45, 0, -0.02), gullBlack, 0, 0, 0, w);
+    g.add(w);
+    w.userData.sx = sx;
+    return w;
+  });
+  add(new THREE.BoxGeometry(0.12, 0.015, 0.14), gullGrey, 0, 0.22, -0.26);
+  for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.008, 0.008, 0.1, 6), gullBeak, sx * 0.04, 0.05, 0);
+  g.userData = { head, wings };
+  return g;
+}
+const foodOnField = () => debris.filter((d) => (d.kind === 'food' || d.kind === 'shell') && d.sleeping && !d.claimed && !d.eaten && d.mesh.parent === scene && onField(d.mesh.position.x, d.mesh.position.z));
+function startGulls() {
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const g = makeGull();
+    g.position.set(rand(-14, 14), rand(18, 24), WORD_Z + rand(12, 22));
+    scene.add(g);
+    gulls.push({ g, mode: 'seek', t: rand(0, 1.5), ph: rand(0, 6) });
+  }
+  sfx.gull();
+}
+function eat(d) {
+  d.eaten = true;
+  scene.remove(d.mesh);
+  const i = debris.indexOf(d);
+  if (i >= 0) debris.splice(i, 1);
+}
+function updateGulls(dt) {
+  for (let i = gulls.length - 1; i >= 0; i--) {
+    const G = gulls[i];
+    const { head, wings } = G.g.userData;
+    G.t += dt;
+    G.ph += dt;
+    const flying = G.mode === 'fly' || G.mode === 'out' || G.mode === 'seek';
+    wings.forEach((w) => (w.rotation.z = flying ? w.userData.sx * Math.sin(G.ph * 14) * 0.7 : w.userData.sx * -0.1));
+    if (G.mode === 'seek') {
+      if (G.t < 0) continue;
+      const food = foodOnField();
+      if (!food.length) {
+        G.mode = 'out';
+        G.t = 0;
+        G.from = G.g.position.clone();
+        continue;
+      }
+      let best = food[0],
+        bd = Infinity;
+      for (const d of food) {
+        const dd = d.mesh.position.distanceToSquared(G.g.position);
+        if (dd < bd) {
+          bd = dd;
+          best = d;
+        }
+      }
+      best.claimed = true;
+      Object.assign(G, { mode: 'fly', t: 0, from: G.g.position.clone(), food: best, dur: clamp(Math.sqrt(bd) / 7, 0.6, 3) });
+    } else if (G.mode === 'fly') {
+      const k = Math.min(1, G.t / G.dur);
+      const to = tmpV.copy(G.food.mesh.position).add(tmpV2.set(0.15, 0, -0.25));
+      to.y = groundAt(to.x, to.z);
+      G.g.position.lerpVectors(G.from, to, easeInOut(k));
+      G.g.position.y += Math.sin(Math.PI * k) * 1.2;
+      G.g.lookAt(to.x, G.g.position.y, to.z + 0.0001);
+      if (k >= 1) {
+        G.mode = 'eat';
+        G.t = 0;
+        if (Math.random() < 0.4) sfx.gull();
+      }
+    } else if (G.mode === 'eat') {
+      head.rotation.x = Math.max(0, Math.sin(G.t * 12)) * 0.9;
+      if (G.t > 1.3) {
+        eat(G.food);
+        head.rotation.x = 0;
+        G.mode = 'seek';
+        G.t = 0;
+      }
+    } else if (G.mode === 'out') {
+      G.g.position.add(tmpV.set(0, 3, -5).multiplyScalar(dt));
+      G.g.lookAt(G.g.position.x, G.g.position.y + 0.3, G.g.position.z - 5);
+      if (G.t > 7) {
+        scene.remove(G.g);
+        gulls.splice(i, 1);
+      }
+    }
+  }
+}
+
+// --- The third Wouter De Backer, who has no opinion about his name ---
+const thirdW = new THREE.Group();
+thirdW.k = 0;
+thirdW.on = false;
+thirdW.leaving = 0;
+const thirdBody = makeHuman({ skin: 0xd9a074, shirt: 0x8a8c90, sleeves: 'long', pants: 0x3a4a66, hair: 0x4a3020, hairStyle: 'short', mood: 'neutral', collar: false, fabricNormal: clothN });
+{
+  thirdW.add(thirdBody.root);
+  const tag = new THREE.Mesh(wouterTag.geometry, wouterTag.material);
+  tag.position.copy(wouterTag.position);
+  tag.rotation.copy(wouterTag.rotation);
+  thirdW.add(tag);
+  thirdW.traverse((o) => (o.castShadow = true));
+  thirdW.visible = false;
+  scene.add(thirdW);
+}
+const THIRD_X = -1.6,
+  THIRD_Z = WORD_Z + 3.4;
+const thirdOn = () => evtIs('thirdwouter') || ((evtIs('wouter') || evtIs('otherwouter')) && !!state.evt.third);
+function thirdShow() {
+  Object.assign(thirdW, { visible: true, on: true, k: 0, leaving: 0, shrug: 0 });
+  plaqueMat.map = wouterPlaque;
+}
+function thirdHide() {
+  if (!thirdW.visible || !thirdW.on) return;
+  thirdW.on = false;
+  thirdW.leaving = 0.001;
+  plaqueMat.map = plaqueTex;
+}
+function updateThird(dt) {
+  if (!thirdW.visible) return;
+  thirdW.k = Math.min(1, thirdW.k + dt / 1.6);
+  thirdW.shrug = Math.max(0, (thirdW.shrug || 0) - dt * 1.5);
+  const s = Math.sin(Math.min(1, thirdW.shrug) * Math.PI);
+  thirdBody.arms.forEach((a, i) => {
+    a.rotation.set(0, 0, (i ? 1 : -1) * (0.08 + 0.45 * s));
+    thirdBody.elbows[i].rotation.x = -1.1 * s;
+  });
+  thirdBody.head.rotation.z = 0.12 * s;
+  let x;
+  if (thirdW.leaving) {
+    thirdW.leaving += dt;
+    x = THIRD_X - easeInOut(Math.min(thirdW.leaving / 3, 1)) * 12;
+    thirdW.rotation.y = -Math.PI / 2;
+    if (thirdW.leaving > 3) thirdW.visible = false;
+  } else {
+    x = THIRD_X - (1 - easeOut(thirdW.k)) * 12;
+    thirdW.rotation.y = 0.15;
+  }
+  thirdW.position.set(x, 0, THIRD_Z);
+}
+const thirdShrug = () => thirdW.on && (thirdW.shrug = 1);
+
+// --- The mascot: a giant foam pretzel, dancing on top of the padded wall ---
+const pretzel = new THREE.Group();
+pretzel.on = false;
+const pretzelArms = [];
+{
+  const dough = new THREE.MeshPhysicalMaterial({ color: 0xa8602a, roughness: 0.5, clearcoat: 0.6, clearcoatRoughness: 0.35, normalMap: clothN, normalScale: new THREE.Vector2(0.3, 0.3) });
+  const salt = new THREE.MeshStandardMaterial({ color: 0xfaf8f2, roughness: 0.3 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 });
+  const body = new THREE.Group();
+  body.position.y = 1.55;
+  pretzel.add(body);
+  const tor = (r, tube, x, y, arc = Math.PI * 2, rz = 0) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 18, 60, arc), dough);
+    m.position.set(x, y, 0);
+    m.rotation.z = rz;
+    m.castShadow = true;
+    body.add(m);
+    return m;
+  };
+  tor(0.42, 0.15, -0.36, 0.12);
+  tor(0.42, 0.15, 0.36, 0.12);
+  tor(0.78, 0.17, 0, 0.18, Math.PI * 1.25, Math.PI * 1.125);
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const loop = Math.random() < 0.5 ? -0.36 : 0.36;
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.035), salt);
+    c.position.set(loop + Math.cos(a) * 0.42, 0.12 + Math.sin(a) * 0.42, 0.14);
+    c.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
+    body.add(c);
+  }
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 14), white);
+    eye.position.set(sx * 0.2, 0.62, 0.12);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), black);
+    pupil.position.set(sx * 0.2, 0.6, 0.26);
+    body.add(eye, pupil);
+    const arm = new THREE.Group();
+    arm.position.set(sx * 0.72, 0.05, 0);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.6, 12).translate(0, -0.3, 0), dough);
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), white);
+    glove.position.y = -0.64;
+    arm.add(tube, glove);
+    arm.userData.sx = sx;
+    body.add(arm);
+    pretzelArms.push(arm);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.75, 12), dough);
+    leg.position.set(sx * 0.25, 0.42, 0);
+    const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.2, 4, 12).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xc8202a, roughness: 0.5 }));
+    shoe.position.set(sx * 0.25, 0.08, 0.08);
+    pretzel.add(leg, shoe);
+  }
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 8, 20, Math.PI), black);
+  mouth.rotation.z = Math.PI;
+  mouth.position.set(0, -0.05, 0.16);
+  body.add(mouth);
+  pretzel.traverse((o) => (o.castShadow = true));
+  pretzel.userData.body = body;
+  pretzel.visible = false;
+  scene.add(pretzel);
+}
+function startPretzel() {
+  const phi = rand(-0.8, 0.8);
+  pretzel.position.set(Math.sin(phi) * WALL_R, 1.45, WORD_Z - Math.cos(phi) * WALL_R);
+  pretzel.rotation.y = Math.atan2(-pretzel.position.x, 8 - pretzel.position.z);
+  Object.assign(pretzel, { on: true, t: 0, beat: 0, face: pretzel.rotation.y });
+  pretzel.visible = true;
+  pretzel.scale.setScalar(0.01);
+}
+function updatePretzel(dt) {
+  if (!pretzel.on) return;
+  pretzel.t += dt;
+  const t = pretzel.t;
+  const k = Math.min(1, t / 0.5),
+    out = clamp((t - 19) / 0.6, 0, 1);
+  pretzel.scale.setScalar(Math.max(0.01, easeOutBack(k) * (1 - out)));
+  const body = pretzel.userData.body;
+  body.position.y = 1.55 + Math.abs(Math.sin(t * 5.2)) * 0.18;
+  body.rotation.z = Math.sin(t * 2.6) * 0.18;
+  pretzel.rotation.y = pretzel.face + (Math.sin(t * 0.9) > 0.85 ? (t * 9) % (Math.PI * 2) : Math.sin(t * 2.6) * 0.3);
+  pretzelArms.forEach((a, i) => (a.rotation.z = a.userData.sx * (1.2 + Math.sin(t * 5.2 + i * Math.PI) * 0.9)));
+  // the organ knows two notes, so the mascot dances to two notes
+  pretzel.beat += dt;
+  if (pretzel.beat > 0.38 && out === 0) {
+    pretzel.beat -= 0.38;
+    pretzel.n = (pretzel.n || 0) + 1;
+    sfx.organNote(pretzel.n % 4 < 2 ? 440 : 523.25, 0.25, 0.09);
+    if (pretzel.n % 8 === 0) crowd.excite(0.35, 0.6);
+  }
+  if (out >= 1) {
+    pretzel.on = false;
+    pretzel.visible = false;
+  }
+}
+
+// --- Power outage: lights go out bank by bank, phones come out ---
+state.lights = 1;
+state.phones = 0;
+function updatePower(dt) {
+  const out = evtIs('outage');
+  const before = state.lights;
+  state.lights = clamp(state.lights + (out ? -dt / 2.6 : dt / 2.4), 0, 1);
+  if (out && before === 1 && state.lights < 1) {
+    sfx.powerDown();
+    sfx.ooh();
+  }
+  // a clunk each time another bank comes back on
+  if (!out && state.lights > before && Math.floor(state.lights * 8) > Math.floor(before * 8)) sfx.thunk();
+  state.phones = clamp(state.phones + (out && state.lights < 0.35 ? dt / 2 : -dt / 1.2), 0, 1);
+  crowd.phones = state.phones;
+  stadium.setPower(state.lights);
+  const p = 0.07 + 0.93 * state.lights;
+  key.intensity *= p;
+  rim.intensity = 1.3 * p;
+  hemi.intensity *= 0.25 + 0.75 * state.lights;
+  scene.environmentIntensity = 0.85 * (0.18 + 0.82 * state.lights);
+  jumbo.children[1].material.color.setScalar(0.03 + 0.97 * state.lights);
+}
+
+// --- Bobblehead night ---
+state.bobble = 0;
+
+// --- Cap shuffle on the video board ---
+const capCanvas = document.createElement('canvas');
+capCanvas.width = 640;
+capCanvas.height = 360;
+const capTex = new THREE.CanvasTexture(capCanvas);
+capTex.colorSpace = THREE.SRGBColorSpace;
+const cap = { phase: 'off' };
+const SLOT_X = [140, 320, 500];
+function capRound() {
+  Object.assign(cap, { phase: 'show', t: 0, pos: [0, 1, 2], ball: Math.floor(Math.random() * 3), swaps: [], cur: null, guess: -1 });
+  for (let i = 0; i < 9; i++) {
+    const a = Math.floor(Math.random() * 3);
+    let b = Math.floor(Math.random() * 2);
+    if (b >= a) b++;
+    cap.swaps.push([a, b]);
+  }
+}
+function drawCap(ctx, x, y, lift) {
+  ctx.save();
+  ctx.translate(x, y - lift);
+  const g = ctx.createLinearGradient(0, -70, 0, 10);
+  g.addColorStop(0, '#2b3f6e');
+  g.addColorStop(1, '#16213e');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 72, 74, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#101830';
+  ctx.beginPath();
+  ctx.ellipse(38, 4, 70, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8202a';
+  ctx.beginPath();
+  ctx.arc(0, -72, 8, 0, 7);
+  ctx.fill();
+  ctx.restore();
+}
+function drawBall(ctx, x, y) {
+  ctx.fillStyle = '#f4efe2';
+  ctx.beginPath();
+  ctx.arc(x, y - 26, 26, 0, 7);
+  ctx.fill();
+  ctx.strokeStyle = '#c8202a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x - 30, y - 26, 22, -0.8, 0.8);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x + 30, y - 26, 22, Math.PI - 0.8, Math.PI + 0.8);
+  ctx.stroke();
+}
+function updateCapShuffle(dt) {
+  const on = evtIs('capshuffle');
+  const screen = jumbo.children[1],
+    overlay = jumbo.children[2];
+  if (!on) {
+    if (cap.phase !== 'off') {
+      cap.phase = 'off';
+      screen.material.map = kissRT.texture;
+      overlay.visible = true;
+    }
+    return;
+  }
+  if (cap.phase === 'off') {
+    capRound();
+    screen.material.map = capTex;
+    overlay.visible = false;
+  }
+  cap.t += dt;
+  const ctx = capCanvas.getContext('2d');
+  const bg = ctx.createLinearGradient(0, 0, 0, 360);
+  bg.addColorStop(0, '#0d2a17');
+  bg.addColorStop(1, '#1f5a2c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 640, 360);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillRect(0, 262, 640, 4);
+  const Y = 262;
+  // where each cap is drawn, as slots blend during a swap
+  const xs = cap.pos.map((slot) => SLOT_X[slot]);
+  const lifts = [0, 0, 0];
+  const ys = [Y, Y, Y];
+  if (cap.phase === 'show') {
+    lifts[cap.ball] = Math.max(0, Math.sin(Math.min(cap.t / 2.2, 1) * Math.PI)) * 90;
+    if (cap.t > 2.4) Object.assign(cap, { phase: 'shuffle', t: 0, i: 0 });
+  } else if (cap.phase === 'shuffle') {
+    const dur = 0.42;
+    const [a, b] = cap.swaps[cap.i];
+    const k = Math.min(1, cap.t / dur);
+    const e = easeInOut(k);
+    const ca = cap.pos.indexOf(a),
+      cb = cap.pos.indexOf(b);
+    xs[ca] = SLOT_X[a] + (SLOT_X[b] - SLOT_X[a]) * e;
+    xs[cb] = SLOT_X[b] + (SLOT_X[a] - SLOT_X[b]) * e;
+    ys[ca] = Y - Math.sin(Math.PI * k) * 30;
+    ys[cb] = Y + Math.sin(Math.PI * k) * 12;
+    if (k >= 1) {
+      cap.pos[ca] = b;
+      cap.pos[cb] = a;
+      cap.t = 0;
+      if (++cap.i >= cap.swaps.length) cap.phase = 'wait';
+    }
+  } else if (cap.phase === 'reveal') {
+    const k = Math.min(1, cap.t / 0.5);
+    lifts[cap.guess] = easeOut(k) * 90;
+    if (cap.guess !== cap.ball) lifts[cap.ball] = easeOut(clamp((cap.t - 0.6) / 0.5, 0, 1)) * 90;
+    if (cap.t > 3) capRound();
+  }
+  // the ball sits under its cap
+  if (lifts[cap.ball] > 2) drawBall(ctx, xs[cap.ball], Y);
+  for (let c = 0; c < 3; c++) drawCap(ctx, xs[c], ys[c], lifts[c]);
+  if (cap.phase === 'wait') {
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.55 + 0.35 * Math.sin(state.t * 6)) + ')';
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WHICH CAP?', 320, 60);
+  }
+  capTex.needsUpdate = true;
+}
+const capLocal = new THREE.Vector3();
+function capHit(b) {
+  const screen = jumbo.children[1];
+  screen.updateMatrixWorld();
+  screen.worldToLocal(capLocal.copy(b.pos));
+  if (Math.abs(capLocal.z) > 0.35 + b.r / 1.25 || Math.abs(capLocal.x) > 4.15 || Math.abs(capLocal.y) > 2.34) return false;
+  const slot = clamp(Math.floor(((capLocal.x + 4.15) / 8.3) * 3), 0, 2);
+  cap.guess = cap.pos.indexOf(slot);
+  cap.phase = 'reveal';
+  cap.t = 0;
+  b.vel.multiplyScalar(-0.3);
+  b.live = false;
+  b.didHit = true;
+  sfx.bounce(8);
+  if (cap.guess === cap.ball) {
+    sfx.cheer(1.4, 3);
+    crowd.excite(1.2, 2.5);
+    stadium.pulse();
+  } else {
+    sfx.aww();
+  }
+  return true;
+}
+
+// --- Fans throw your balls back ---
+const THROWBACK = new Set(['normal', 'ram', 'r', 'hoop']);
+function updateThrowBack() {
+  for (const b of balls) {
+    if (!b.rest || b.stuck || b.carried || b.pushed || b.flying || !THROWBACK.has(b.kind)) continue;
+    const floor = stadium.floorAt(b.pos.x, b.pos.z, b.pos.y);
+    if (floor === null) continue;
+    if (b.backAt === undefined || b.backAt === null) {
+      b.backAt = state.t + rand(1.2, 3.5);
+      continue;
+    }
+    if (state.t < b.backAt) continue;
+    b.backAt = null;
+    crowd.act(b.pos);
+    const tgt = new THREE.Vector3(rand(-7, 7), 0, WORD_Z + rand(4, 11));
+    b.pos.y += 0.7;
+    const T = 1.4 + b.pos.distanceTo(tgt) / 30;
+    b.vel.set((tgt.x - b.pos.x) / T, (tgt.y - b.pos.y) / T + 0.5 * G * T, (tgt.z - b.pos.z) / T);
+    b.rest = false;
+    b.live = false;
+    b.didHit = true;
+    b.age = 0;
+    sfx.whoosh(0.3);
+  }
+}
+
+// --- wiring ---
+Object.assign(EVENT_FX, {
+  beach: { enter() {}, exit() {} },
+  tshirt: { enter() {}, exit() {} },
+  melon: { enter() {}, exit() {} },
+  throwfan: {
+    enter() {},
+    exit() {
+      if (fanSurf.mode === 'surf' || fanSurf.mode === 'toss') scene.remove(fanSurf.wrap);
+      fanSurf.mode = 'idle';
+    },
+  },
+  outage: { enter() {}, exit() {} },
+  bobble: { enter() {}, exit() {} },
+  capshuffle: { enter() {}, exit() {} },
+  thirdwouter: {
+    enter() {
+      thirdShow();
+    },
+    exit() {
+      thirdHide();
+    },
+  },
+});
+// the third Wouter sometimes joins the other two
+for (const name of ['wouter', 'otherwouter']) {
+  const fx = EVENT_FX[name];
+  const enter = fx.enter,
+    exit = fx.exit;
+  fx.enter = function () {
+    enter.call(this);
+    if (state.evt.third === undefined) state.evt.third = Math.random() < 0.2;
+    if (state.evt.third) {
+      thirdShow();
+      banner('WOUTER DE BACKER', state.evt.both ? 'All three of them.' : 'Both of them.', 2800);
+    }
+  };
+  fx.exit = function () {
+    exit.call(this);
+    thirdHide();
+  };
+}
+for (const [k, make, sc] of [
+  ['beach', makeBeachBall, 0.75],
+  ['tshirt', makeCannon, 1],
+  ['melon', makeMelon, 1],
+  ['throwfan', makeThrownFan, 0.42],
+]) {
+  heldLooks[k] = make();
+  heldLooks[k].traverse((o) => (o.castShadow = false));
+  heldLooks[k].visible = false;
+  heldLooks[k].scale.setScalar(sc);
+  if (k === 'throwfan') {
+    heldLooks[k].rotation.z = Math.PI / 2;
+    applyPose(heldLooks[k].userData.fig, SPRAWL, 1);
+  }
+  held.add(heldLooks[k]);
+}
+function afterThrowMore(b) {
+  if (b.kind === 'beach' || b.kind === 'tshirt') {
+    // aimed straight; the beach ball floats in slowly, the shirt flies fast and flat
+    const tgt = b.tgt;
+    const fast = b.kind === 'tshirt';
+    b.grav = fast ? 1 : 0.3;
+    const T = fast ? b.pos.distanceTo(tgt) / 28 : clamp(b.pos.distanceTo(tgt) / 10, 1.1, 3.2);
+    b.vel.set((tgt.x - b.pos.x) / T, (tgt.y - b.pos.y) / T + 0.5 * G * b.grav * T, (tgt.z - b.pos.z) / T);
+    b.brk.kx = b.brk.ky = 0;
+    b.spin = fast ? 25 : 3;
+    if (fast) {
+      sfx.cannon();
+      b.mesh.lookAt(tmpV.copy(b.pos).add(b.vel));
+      b.mesh.rotateY(Math.PI / 2);
+    }
+    (fast ? shirts : beachBalls).push(b);
+  }
+  if (b.kind === 'throwfan') {
+    b.ph = rand(0, 6.28);
+    b.spin = 5;
+    b.mesh.scale.setScalar(0.4);
+    thrownCatchers.push(b);
+    fanSurf.mode = 'idle';
+    setHeldLook();
+  }
+}
+state.stacheCD = rand(50, 90);
+state.pigeonCD = rand(35, 70);
+state.invaderCD = rand(150, 230);
+state.pretzelCD = rand(100, 160);
+state.gullCD = 5;
+function updateAmbientMore(dt) {
+  if (state.busy) return;
+  state.stacheCD -= dt;
+  if (state.stacheCD <= 0) {
+    state.stacheCD = rand(70, 130);
+    if (!stache && !evtIs('rain') && state.phase === 'play') stickStache();
+  }
+  state.pigeonCD -= dt;
+  if (state.pigeonCD <= 0 && !pigeon.on) {
+    state.pigeonCD = rand(45, 90);
+    if (!evtIs('rain') && state.phase === 'play') landPigeon();
+  }
+  state.invaderCD -= dt;
+  if (state.invaderCD <= 0 && !invader.on) {
+    state.invaderCD = rand(200, 320);
+    startInvader();
+  }
+  state.pretzelCD -= dt;
+  if (state.pretzelCD <= 0 && !pretzel.on) {
+    state.pretzelCD = rand(150, 240);
+    startPretzel();
+  }
+  state.gullCD -= dt;
+  if (state.gullCD <= 0) {
+    state.gullCD = 5;
+    if (!gulls.length && foodOnField().length >= 4) {
+      startGulls();
+      state.gullCD = rand(40, 70);
+    }
+  }
+}
+function updateMore(dt) {
+  updateBeachBalls();
+  updateShirts();
+  updateFanSurf(dt);
+  updateStache(dt);
+  updatePigeon(dt);
+  updateSweat(dt);
+  updateInvader(dt);
+  updateGulls(dt);
+  updateThird(dt);
+  updatePretzel(dt);
+  updatePower(dt);
+  state.bobble = clamp(state.bobble + (evtIs('bobble') ? dt / 1.5 : -dt / 1.2), 0, 1);
+  crowd.bobble = easeInOut(state.bobble);
+  updateCapShuffle(dt);
+  updateThrowBack();
+  updateAmbientMore(dt);
 }
 
 // ---------------------------------------------------------------------------
@@ -4573,7 +5772,8 @@ function update(dt) {
     const m = L.mesh;
     const ms = L.mScale ?? 1;
     const st = L.stretch || 1;
-    m.position.set(L.rest.x + (L.mOff || 0) + (L.kOff || 0), L.rest.y + Math.sin(t * 1.7 + i * 0.8) * 0.05 - ((1 - ms) * L.size.y) / 2 + ((st - 1) * ms * L.size.y) / 2, L.rest.z + L.recoil);
+    const nv = state.nerves ? state.nerves * 0.022 : 0;
+    m.position.set(L.rest.x + (L.mOff || 0) + (L.kOff || 0) + (Math.random() - 0.5) * nv, L.rest.y + Math.sin(t * 1.7 + i * 0.8) * 0.05 - ((1 - ms) * L.size.y) / 2 + ((st - 1) * ms * L.size.y) / 2 + (Math.random() - 0.5) * nv, L.rest.z + L.recoil);
     m.rotation.set(L.tiltX + Math.sin(t * 21) * L.wobble * 0.4, Math.sin(t * 17) * L.wobble, L.tiltZ + (L.kLean || 0));
     m.scale.set(ms / Math.sqrt(L.squash), ms * L.squash * st, ms);
     L.feed = Math.max(0, (L.feed || 0) - dt * 0.5);
@@ -4611,7 +5811,7 @@ function update(dt) {
       if (rcGoal) b.vel.lerp(tmpV2.copy(rcGoal).sub(b.pos).normalize().multiplyScalar(RC_SPEED), 1 - Math.exp(-6 * h));
       // CIS: dead straight until it hits something or is well past the word
       if (b.straight && (!b.live || b.pos.z < WORD_Z - 4 || b.age > 2.5)) b.straight = false;
-      if (!b.straight && !b.rc) b.vel.y -= G * h;
+      if (!b.straight && !b.rc) b.vel.y -= G * h * (b.grav ?? 1);
       if (b.live && !b.straight && !b.rc) {
         // the pitch's break, growing through the flight
         b.t += h;
@@ -4628,8 +5828,9 @@ function update(dt) {
       if (b.live && sun.visible && state.sunT > 0.6) checkSun(b);
       if (hoop.ready) hoopCollide(b);
       if (state.evt || francis.visible || wouter.visible) eventCollide(b);
-      if (collideBox(b.pos, b.vel, R0, pedBox, b.kind === 'hoop' ? 0.7 : 0.4, 0.85)) {
-        if (b.live) sfx.bounce(b.vel.length(), b.kind === 'hoop');
+      const bouncy = b.kind === 'hoop' || b.kind === 'beach';
+      if (collideBox(b.pos, b.vel, R0, pedBox, bouncy ? 0.7 : 0.4, 0.85)) {
+        if (b.live) sfx.bounce(b.vel.length(), bouncy);
         b.live = false;
       }
       // the field, or a row of seats if it carried into the stands
@@ -4638,10 +5839,10 @@ function update(dt) {
         const impact = -b.vel.y;
         b.pos.y = floorY + R0;
         if (impact > 0.8) {
-          b.vel.y = impact * (b.kind === 'hoop' ? 0.74 : 0.42);
-          b.vel.x *= b.kind === 'hoop' ? 0.92 : 0.8;
-          b.vel.z *= b.kind === 'hoop' ? 0.92 : 0.8;
-          if (impact > (b.kind === 'hoop' ? 1.2 : 2.5)) sfx.bounce(impact, b.kind === 'hoop');
+          b.vel.y = impact * (bouncy ? 0.74 : 0.42);
+          b.vel.x *= bouncy ? 0.92 : 0.8;
+          b.vel.z *= bouncy ? 0.92 : 0.8;
+          if (impact > (bouncy ? 1.2 : 2.5)) sfx.bounce(impact, bouncy);
         } else {
           b.vel.y = 0;
           b.vel.x *= 1 - 1.2 * h;
@@ -4690,6 +5891,10 @@ function update(dt) {
     }
     if (b.kind === 'honey' && !b.live && !b.splatted) {
       breakJar(b);
+      continue;
+    }
+    if (b.kind === 'melon' && !b.live && !b.splatted) {
+      burstMelon(b);
       continue;
     }
     if (b.wasLive && !b.live && !b.didHit) onMissWord(b);
@@ -4857,6 +6062,7 @@ function loop(now) {
 if (TEST) {
   // Test hook: the page does not animate on its own; a script steps it.
   window.__bvr = {
+    THREE,
     step(n = 1, dt = 1 / 60) {
       for (let i = 0; i < n; i++) update(dt);
     },
@@ -4924,6 +6130,17 @@ if (TEST) {
     startMower: () => startMower(),
     startRaccoon: () => startRaccoon(),
     crowdCount: () => crowd.count,
+    surfAt: (phi) => {
+      startSurf();
+      fanSurf.phi = phi;
+    },
+    more: () => ({ fanSurf, stache, pigeon, invader, gulls, cap, pretzel, thirdW, beachBalls, shirts, lights: state.lights }),
+    startInvader: () => startInvader(),
+    startPretzel: () => startPretzel(),
+    startGulls: () => startGulls(),
+    landPigeon: () => landPigeon(),
+    stickStache: () => stickStache(),
+    jumboScreen: () => jumbo.children[1],
     // test only: a tiny dot bright enough to overflow the frame buffer, and a switch for the clamp pass
     inf(on = true) {
       if (!this._inf) {

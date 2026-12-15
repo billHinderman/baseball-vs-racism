@@ -26,11 +26,26 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **Seventh-inning stretch**: the crowd stands up and stretches, the letters stretch too, and the organ plays a waltz on A and C.
   - **Rain delay**: it rains, a tarp gets pulled over the word, and the crowd does the wave.
   - **Kiss cam**: the video board switches from its live TV angle to the kiss cam, which finds two letters next to each other. The crowd waits for them to kiss.
+  - **Beach ball**: you throw a huge, slow, floaty beach ball. It does no damage. If it lands in the stands, the crowd keeps batting it around.
+  - **T-shirt cannon**: you fire rolled-up T-shirts. Fans in the stands reach up and catch them. A shirt that lands on the field unrolls there.
+  - **Throw a fan**: the crowd passes a fan down to the front row, who is tossed to you, and you throw the whole person. A new fan comes down after each throw.
+  - **Watermelon**: you throw watermelons. They burst into rind, flesh and seeds that stay on the field.
+  - **Power outage**: the lights go out bank by bank and the crowd holds up phone flashlights. The lights come back one bank at a time.
+  - **Bobblehead night**: every fan's head becomes huge and bobbles.
+  - **Cap shuffle**: the video board comes down a little, hides a ball under one of three caps and shuffles them. Throw at the cap with the ball under it.
+  - **Wouter De Backer**: a third Wouter De Backer, who has no opinion about his name. He shrugs when you hit the word. Sometimes he joins the other two.
 - Other things happen on their own:
   - Hats land on the letters. Knocking one off does nothing.
   - A horse walks across the field. Nothing happens.
   - When enough balls pile up, a groundskeeper on a ride-on mower shoves them into one heap.
   - A raccoon steals balls from the field one at a time and hoards them by the stands.
+  - A mustache gets stuck across two letters. A hit on either letter knocks it off.
+  - A pigeon lands on a letter and pecks at it. It flies off when a throw comes near.
+  - A fan jumps the wall and runs around the field until security tackles him and walks him off.
+  - When enough food is lying on the field, seagulls land and eat it.
+  - The mascot, a giant foam pretzel, dances on top of the padded wall.
+  - Balls that land in the stands get thrown back onto the field.
+- While you wind up a max-power throw, the letters tremble and sweat.
 - The stadium organ only knows A and C. Hitting either letter plays that note, and every other letter gets a kazoo.
 - Balls are never removed. They pile up where they land.
 - All sounds, including the crowd, are made with WebAudio, so there are no asset files.

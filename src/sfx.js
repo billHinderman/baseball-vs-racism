@@ -788,6 +788,78 @@ export class Sfx {
     this._tone({ t0: t + 0.02, freq: 420, freqEnd: 300, dur: 0.22, gain: 0.12, type: 'triangle', attack: 0.01 });
   }
 
+  // T-shirt cannon: a thump and a rush of air.
+  cannon() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 120, freqEnd: 45, dur: 0.25, gain: 0.8 });
+    this._noise({ t0: t, dur: 0.45, type: 'highpass', freq: 900, freqEnd: 3000, gain: 0.5, attack: 0.005 });
+  }
+
+  // A watermelon bursting.
+  squelch() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t0: t, dur: 0.35, type: 'lowpass', freq: 1800, freqEnd: 250, gain: 0.8, attack: 0.002 });
+    this._tone({ t0: t, freq: 140, freqEnd: 60, dur: 0.25, gain: 0.5 });
+    for (let i = 0; i < 6; i++) this._noise({ t0: t + rand(0.03, 0.3), dur: rand(0.03, 0.07), freq: rand(500, 1500), Q: 3, gain: rand(0.1, 0.25), attack: 0.002 });
+  }
+
+  coo() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    [0, 0.28].forEach((d, i) => this._tone({ t0: t + d, freq: i ? 330 : 380, freqEnd: i ? 280 : 300, dur: 0.24, gain: 0.07, attack: 0.04 }));
+  }
+
+  gull() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    const f = rand(1300, 1700);
+    this._tone({ t0: t, freq: f, freqEnd: f * 0.7, dur: 0.22, gain: 0.05, type: 'sawtooth', attack: 0.01 });
+    this._tone({ t0: t + 0.25, freq: f * 1.05, freqEnd: f * 0.75, dur: 0.18, gain: 0.04, type: 'sawtooth', attack: 0.01 });
+  }
+
+  // Power going out, and coming back on.
+  powerDown() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 180, freqEnd: 30, dur: 1.6, gain: 0.35, type: 'sawtooth', attack: 0.01 });
+    this._noise({ t0: t, dur: 0.08, type: 'highpass', freq: 2000, gain: 0.5, attack: 0.001 });
+  }
+  thunk() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._tone({ t0: t, freq: 90, freqEnd: 50, dur: 0.18, gain: 0.45 });
+    this._noise({ t0: t, dur: 0.05, type: 'bandpass', freq: 1200, Q: 2, gain: 0.3, attack: 0.001 });
+  }
+
+  // Security's whistle.
+  whistle() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    [0, 0.32].forEach((d) => {
+      const o = this._tone({ t0: t + d, freq: 2900, dur: 0.26, gain: 0.12, type: 'sine', attack: 0.01 });
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 38;
+      const lg = this.ctx.createGain();
+      lg.gain.value = 120;
+      lfo.connect(lg).connect(o.frequency);
+      lfo.start(t + d);
+      lfo.stop(t + d + 0.3);
+    });
+  }
+
+  // The crowd, disappointed.
+  aww() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    for (const [f, g] of [
+      [420, 0.4],
+      [840, 0.15],
+    ])
+      this._noise({ t0: t, dur: 1.6, freq: f, freqEnd: f * 0.6, Q: 4, gain: g, attack: 0.15, pink: true, dest: this.crowdBus });
+  }
+
   // A short, original ballpark-organ flourish for a full demolition.
   organ() {
     if (!this.ready) return;

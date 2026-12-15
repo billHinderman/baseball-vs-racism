@@ -179,6 +179,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
   }
 
   // --- suites: a glass wall with lit boxes behind it ---
+  let glass;
   {
     const winTex = canvasTex(1024, 256, (ctx, w, h) => {
       ctx.fillStyle = '#0c0e12';
@@ -208,7 +209,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
     });
     winTex.wrapS = THREE.RepeatWrapping;
     winTex.repeat.set(1 / 10, 1 / 4.3);
-    const glass = new THREE.MeshStandardMaterial({ map: winTex, emissiveMap: winTex, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.08, metalness: 0.2 });
+    glass = new THREE.MeshStandardMaterial({ map: winTex, emissiveMap: winTex, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.08, metalness: 0.2 });
     add(band(SUITE_R, SUITE_Y0, SUITE_R, SUITE_Y1, 160), glass);
     // the underside of the upper deck and its front fascia
     add(band(FASCIA_R, SUITE_Y1, SUITE_R + 0.6, SUITE_Y1, 160), darkConcrete);
@@ -216,10 +217,10 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
   }
   // LED ribbon board along the upper deck fascia
   const ribbonMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uPulse: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uPulse: { value: 0 }, uPower: { value: 1 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform float uTime; uniform float uPulse; varying vec2 vUv;
+      uniform float uTime; uniform float uPulse; uniform float uPower; varying vec2 vUv;
       void main(){
         vec2 cell = floor(vec2(vUv.x * 14.0, vUv.y * 30.0));
         vec2 f = fract(vec2(vUv.x * 14.0, vUv.y * 30.0));
@@ -231,7 +232,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
         vec3 c = mix(navy, red, band1);
         c = mix(c, white * 0.6, chev * 0.35);
         c += uPulse * vec3(1.0, 0.8, 0.3) * step(0.5, fract(uTime * 6.0));
-        gl_FragColor = vec4(c * (0.35 + led * 1.9), 1.0);
+        gl_FragColor = vec4(c * (0.35 + led * 1.9) * uPower + vec3(0.01), 1.0);
       }`,
   });
   add(band(FASCIA_R, SUITE_Y1 + 0.25, FASCIA_R, SUITE_Y1 + 1.35, 200), ribbonMat, { receive: false });
@@ -258,6 +259,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
   // --- roof canopy with banks of stadium lights along its front edge ---
   const lampMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff1d8, emissiveIntensity: 6, roughness: 0.4 });
   const glows = [];
+  const banks = [];
   {
     add(band(ROOF.r0, ROOF.y0, ROOF.r1, ROOF.y1, 140), darkSteel);
     const under = add(band(ROOF.r0, ROOF.y0 - 0.02, ROOF.r1, ROOF.y1 - 0.02, 140, SPAN, false), darkSteel);
@@ -282,7 +284,8 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
       g.rotation.x = -0.35;
       const f = new THREE.Mesh(frameGeo, darkSteel);
       f.position.z = -0.05;
-      const l = new THREE.Mesh(bankGeo, lampMat);
+      const bankMat = lampMat.clone();
+      const l = new THREE.Mesh(bankGeo, bankMat);
       g.add(f, l);
       scene.add(g);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDot, color: 0xffe9c4, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
@@ -290,6 +293,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
       at(phi, ROOF.r0 - 0.7, ROOF.y0 - 0.6, glow.position);
       scene.add(glow);
       glows.push(glow);
+      banks.push({ mat: bankMat, glow, th: Math.random() });
     }
   }
   // the outfield behind the pitcher: bleachers and light towers, mostly seen in reflections
@@ -353,6 +357,17 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
     crowd.update(t, dt);
   };
   const pulse = () => (ribbonMat.uniforms.uPulse.value = 1);
+  // 1 = every light on; banks drop out one by one as it falls toward 0
+  const setPower = (k) => {
+    for (const b of banks) {
+      const on = k > b.th * 0.92 + 0.04;
+      b.mat.emissiveIntensity = on ? 6 : 0.02;
+      b.glow.material.opacity = on ? 0.16 : 0;
+    }
+    lampMat.emissiveIntensity = 6 * k;
+    ribbonMat.uniforms.uPower.value = k;
+    glass.emissiveIntensity = 0.08 + 0.82 * k;
+  };
 
   // Where a ball lands in the stands: the height of the floor under (x, z) at height y, or null on the field.
   function floorAt(x, z, y) {
@@ -373,7 +388,7 @@ export function buildStadium({ scene, T, WORD_Z, WALL_R, SPAN, softDot, state })
     { R: UP_END, y0: SUITE_Y1, y1: ROOF.y1 },
   ];
 
-  return { crowd, update, pulse, floorAt, walls, glows, ROOF, FASCIA_R, SUITE_Y1 };
+  return { crowd, update, pulse, setPower, floorAt, walls, glows, ROOF, FASCIA_R, SUITE_Y1 };
 }
 
 const UPv = new THREE.Vector3(0, 1, 0);
@@ -455,6 +470,8 @@ function fanGeometry(hi) {
   P(new THREE.CapsuleGeometry(0.1, 0.2, 2, hi ? 8 : 5).scale(1.15, 1, 0.55).translate(0, 1.92, -0.08), 1, 10);
   P(new THREE.SphereGeometry(0.13, sg, Math.round(sg * 0.6), 0, Math.PI * 2, 0, 1.45).translate(0, 2.065, -0.006), 1, 4);
   P(new THREE.BoxGeometry(0.19, 0.012, 0.13).rotateX(0.12).translate(0, 2.1, 0.15), 1, 4);
+  // a phone, held up with its flashlight on during a blackout
+  P(new THREE.BoxGeometry(0.06, 0.11, 0.014).translate(0.255, 1.04, 0.05), 5, 13);
   // props in the right hand: a cup, or a foam finger
   P(cyl(0.04, 0.032, 0.12, hi ? 10 : 6).translate(0.255, 1.08, 0.05), 5, 8);
   P(new THREE.BoxGeometry(0.11, 0.24, 0.05).translate(0.255, 0.97, 0.0), 5, 11);
@@ -473,7 +490,8 @@ attribute vec4 iD; // hair rgb, prop (0 none, 1 cup, 2 foam finger)
 attribute vec4 iE; // cap rgb, mood (how easily they get going)
 attribute vec4 iF; // phase, tempo, angle around the bowl, unused
 uniform float uTime; uniform float uExcite; uniform float uStand; uniform float uWave; uniform float uCalm;
-varying vec3 vFanCol; varying float vFanRough;
+uniform float uBobble; uniform float uPhones;
+varying vec3 vFanCol; varying float vFanRough; varying vec3 vFanEmit;
 mat3 rX(float a){ float c = cos(a), s = sin(a); return mat3(1., 0., 0., 0., c, s, 0., -s, c); }
 mat3 rY(float a){ float c = cos(a), s = sin(a); return mat3(c, 0., -s, 0., 1., 0., s, 0., c); }
 mat3 rZ(float a){ float c = cos(a), s = sin(a); return mat3(c, s, 0., -s, c, 0., 0., 0., 1.); }
@@ -486,13 +504,18 @@ void fanPose(in vec3 P, in vec3 N, out vec3 oP, out vec3 oN) {
   else if (abs(cls - 4.0) < 0.5) vis = iB.w;
   else if (abs(cls - 8.0) < 0.5) vis = 1.0 - step(0.5, abs(iD.w - 1.0));
   else if (abs(cls - 11.0) < 0.5) vis = 1.0 - step(0.5, abs(iD.w - 2.0));
+  float phone = uPhones * step(mood, 0.82);
+  if (abs(cls - 13.0) < 0.5) vis = step(0.5, phone);
+  // a one-off action (throwing a ball back, batting a beach ball, catching a shirt): iF.w is when it started
+  float at = t - iF.w;
+  float act = (at > 0.0 && at < 1.1) ? sin(at / 1.1 * 3.1416) : 0.0;
 
   float E = clamp(uExcite, 0.0, 1.5) * (1.0 - uCalm);
   float w = uWave * pow(max(0.0, cos(phi * 2.4 - t * 2.6)), 10.0);
   float cheer = smoothstep(0.3 + mood * 0.7, 0.55 + mood * 0.7, E);
   float clap = smoothstep(0.05, 0.22, E) * (1.0 - cheer);
   float standE = smoothstep(0.8 + mood * 0.45, 1.05 + mood * 0.45, E);
-  float stand = clamp(max(max(uStand, w), standE), 0.0, 1.0);
+  float stand = clamp(max(max(max(uStand, w), standE), act), 0.0, 1.0);
   float up = clamp(max(max(cheer, w), uStand * 0.85), 0.0, 1.0);
   float idle = 1.0 - max(clap, up);
   float bounce = cheer * max(0.0, sin(t * 7.0 * rate + ph)) * 0.09 * (0.4 + stand);
@@ -514,14 +537,20 @@ void fanPose(in vec3 P, in vec3 N, out vec3 oP, out vec3 oN) {
     rx = mix(rx, -0.95, clap); rz = mix(rz, -0.36 + 0.16 * osc, clap); ef = mix(ef, 1.5, clap);
     float pump = 0.25 * sin(t * 6.0 * rate + ph) * cheer;
     rx = mix(rx, -2.85 + pump, up); rz = mix(rz, 0.36, up); ef = mix(ef, 0.25, up);
+    if (sd > 0.0) {
+      rx = mix(rx, -2.55, phone); rz = mix(rz, 0.12, phone); ef = mix(ef, 0.45, phone);
+      rx = mix(rx, -3.0 + 2.4 * clamp(at / 1.1, 0.0, 1.0), act); ef = mix(ef, 0.3, act);
+    }
     if (bone > 3.5) { mat3 R = rX(-ef); p = R * (p - el) + el; n = R * n; }
     mat3 R2 = rZ(sd * rz) * rX(rx);
     p = R2 * (p - sh) + sh; n = R2 * n;
   }
   if (bone > 0.5 && bone < 1.5) {
     vec3 nk = vec3(0.0, 1.86, 0.0);
-    float yaw = 0.45 * sin(t * 0.17 * rate + ph * 1.3) * idle + 0.12 * sin(t * 0.05 + ph);
-    float pitch = -0.04 + 0.06 * sin(t * 0.23 + ph) - 0.28 * up;
+    p = (p - nk) * (1.0 + 0.95 * uBobble) + nk;
+    float bob = uBobble * 0.28 * sin(t * 7.0 * rate + ph);
+    float yaw = 0.45 * sin(t * 0.17 * rate + ph * 1.3) * idle + 0.12 * sin(t * 0.05 + ph) + bob * 0.7;
+    float pitch = -0.04 + 0.06 * sin(t * 0.23 + ph) - 0.28 * up + bob;
     mat3 R = rY(yaw) * rX(pitch); p = R * (p - nk) + nk; n = R * n;
   }
   if (bone < 5.5) {
@@ -546,13 +575,15 @@ void fanPose(in vec3 P, in vec3 N, out vec3 oP, out vec3 oN) {
   else if (cls < 8.5) { col = vec3(0.8, 0.06, 0.05); rough = 0.35; }
   else if (cls < 10.5) { col = iD.rgb; rough = 0.6; }
   else if (cls < 11.5) { col = iE.rgb; rough = 0.7; }
-  else col = iD.rgb * 0.7;
+  else if (cls < 12.5) col = iD.rgb * 0.7;
+  else { col = vec3(0.05); rough = 0.2; }
   vFanCol = col; vFanRough = rough;
+  vFanEmit = abs(cls - 13.0) < 0.5 ? vec3(5.0, 5.3, 5.8) * phone : vec3(0.0);
 }
 `;
 
 function buildCrowd(scene, spots, state) {
-  const U = { uTime: { value: 0 }, uExcite: { value: 0 }, uStand: { value: 0 }, uWave: { value: 0 }, uCalm: { value: 0 } };
+  const U = { uTime: { value: 0 }, uExcite: { value: 0 }, uStand: { value: 0 }, uWave: { value: 0 }, uCalm: { value: 0 }, uBobble: { value: 0 }, uPhones: { value: 0 } };
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
@@ -561,7 +592,8 @@ function buildCrowd(scene, spots, state) {
       .replace('#include <beginnormal_vertex>', 'vec3 fanP; vec3 objectNormal; fanPose(position, normal, fanP, objectNormal);\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif')
       .replace('#include <begin_vertex>', 'vec3 transformed = fanP;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFanCol; varying float vFanRough;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFanCol; varying float vFanRough; varying vec3 vFanEmit;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vFanEmit;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vFanCol;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vFanRough;');
   };
@@ -581,6 +613,7 @@ function buildCrowd(scene, spots, state) {
   const HAIR = ['#120d0a', '#1e140e', '#3b2618', '#5a3a22', '#7a5532', '#b8925a', '#9a9a9a', '#d0c8bc', '#7a3a1e'].map(C);
   const CAPS = ['#1b2a4a', '#1b2a4a', '#b3202e', '#f2f2ee', '#111214'].map(C);
 
+  const entries = [];
   const make = (geo, list) => {
     const n = list.length;
     const A = new Float32Array(n * 4),
@@ -612,7 +645,8 @@ function buildCrowd(scene, spots, state) {
       D.set([hair.r, hair.g, hair.b, prop], i * 4);
       const cap = pick(CAPS);
       E.set([cap.r, cap.g, cap.b, Math.random()], i * 4);
-      F.set([rand(0, 6.283), rand(0.8, 1.25), sp.phi, 0], i * 4);
+      F.set([rand(0, 6.283), rand(0.8, 1.25), sp.phi, -99], i * 4);
+      entries.push({ mesh, i, p: sp.p });
     });
     geo.setAttribute('iA', new THREE.InstancedBufferAttribute(A, 4));
     geo.setAttribute('iB', new THREE.InstancedBufferAttribute(B, 4));
@@ -644,7 +678,25 @@ function buildCrowd(scene, spots, state) {
     U.uExcite.value = crowd.level;
     U.uStand.value = crowd.stand || 0;
     U.uWave.value = crowd.wave || 0;
+    U.uBobble.value = crowd.bobble || 0;
+    U.uPhones.value = crowd.phones || 0;
     U.uCalm.value += ((state.hush > 0 ? 1 : 0) - U.uCalm.value) * Math.min(1, dt * 3);
+  };
+  // the fan nearest a point does one thing: throws, bats or reaches
+  crowd.act = (pos) => {
+    let best = null,
+      bd = Infinity;
+    for (const e of entries) {
+      const d = e.p.distanceToSquared(pos);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    if (!best || bd > 9) return;
+    const a = best.mesh.geometry.attributes.iF;
+    a.array[best.i * 4 + 3] = U.uTime.value;
+    a.needsUpdate = true;
   };
   crowd.excite = (level, hold) => {
     if (state.hush > 0) return;
