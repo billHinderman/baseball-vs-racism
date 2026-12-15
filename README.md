@@ -25,7 +25,7 @@ A tiny three.js game. The concept of racism sits on a museum plinth at home plat
   - **Throw the catcher**: the catcher curls up and you throw him. He gets up and walks back to the plate, and then you can throw him again.
   - **Seventh-inning stretch**: the crowd stands up and stretches, the letters stretch too, and the organ plays a waltz on A and C.
   - **Rain delay**: it rains, a tarp gets pulled over the word, and the crowd does the wave.
-  - **Kiss cam**: a jumbotron rises and finds two letters next to each other. The crowd waits for them to kiss.
+  - **Kiss cam**: the video board switches from its live TV angle to the kiss cam, which finds two letters next to each other. The crowd waits for them to kiss.
 - Other things happen on their own:
   - Hats land on the letters. Knocking one off does nothing.
   - A horse walks across the field. Nothing happens.
